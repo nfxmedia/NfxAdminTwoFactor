@@ -21,7 +21,17 @@ use Symfony\Component\HttpFoundation\RequestStack;
 class SecondFactorUserRepository implements UserRepositoryInterface
 {
     private const MAIL_TTL = 600;
-    private const MAIL_MAX_ATTEMPTS = 5;
+    private const MAIL_RESEND_AFTER = 60;
+    private const MAX_FAILED = 5;
+    private const LOCK_SECONDS = 900;
+
+    /**
+     * Shopware fragt den Benutzer je Anfrage teils zweimal ab (seit 6.7 im Passwort-Grant). Ein Code gilt aber nur
+     * einmal, die zweite Abfrage derselben Anfrage darf ihn nicht noch einmal verlangen.
+     *
+     * @var \WeakMap<\Symfony\Component\HttpFoundation\Request, string>
+     */
+    private \WeakMap $passed;
 
     public function __construct(
         private readonly UserRepositoryInterface $inner,
@@ -31,6 +41,7 @@ class SecondFactorUserRepository implements UserRepositoryInterface
         private readonly SymfonyBearerTokenValidator $bearerValidator,
         private readonly LoggerInterface $logger,
     ) {
+        $this->passed = new \WeakMap();
     }
 
     public function getUserEntityByUserCredentials($username, $password, $grantType, ClientEntityInterface $clientEntity): ?UserEntityInterface
@@ -46,61 +57,106 @@ class SecondFactorUserRepository implements UserRepositoryInterface
         }
 
         $userId = (string) $user->getIdentifier();
-        if ($this->confirmsOwnSession($userId)) {
+        $request = $this->requestStack->getMainRequest();
+        if ($this->confirmsOwnSession($userId) || ($request !== null && ($this->passed[$request] ?? null) === $userId)) {
             return $user;
         }
-        $code = trim((string) $this->requestStack->getMainRequest()?->request->get('nfx_otp', ''));
+        $code = trim((string) $request?->request->get('nfx_otp', ''));
         $row = $this->connection->fetchAssociative(
-            'SELECT u.email, u.first_name, t.totp_secret, t.totp_last_step, t.mail_code_hash, t.mail_code_expires, t.mail_code_attempts
+            'SELECT u.email, u.first_name, t.totp_secret, t.totp_last_step, t.mail_code_hash, t.mail_code_expires, t.locked_until
              FROM user u LEFT JOIN nfx_admin_two_factor t ON t.user_id = u.id WHERE u.id = :id',
             ['id' => hex2bin($userId)]
         ) ?: [];
 
+        if (!empty($row['locked_until']) && strtotime($row['locked_until'] . ' UTC') > time()) {
+            throw $this->wrongCode('locked');
+        }
+
         if (!empty($row['totp_secret'])) {
-            return $this->checkTotp($user, $userId, (string) $username, $row, $code);
+            $this->checkTotp($userId, (string) $username, $row, $code);
+        } else {
+            $this->checkMail($userId, (string) $username, $row, $code);
         }
-
-        return $this->checkMail($user, $userId, (string) $username, $row, $code);
-    }
-
-    private function checkTotp(UserEntityInterface $user, string $userId, string $username, array $row, string $code): ?UserEntityInterface
-    {
-        if ($code === '') {
-            throw $this->needCode('totp');
+        if ($request !== null) {
+            $this->passed[$request] = $userId;
         }
-        $step = Totp::match((string) $row['totp_secret'], $code, time());
-        // Ein Code gilt nur einmal (kein Wiederverwenden eines mitgelesenen Codes).
-        if ($step === null || ($row['totp_last_step'] !== null && $step <= (int) $row['totp_last_step'])) {
-            $this->logger->warning('nfx 2FA: falscher App-Code', ['user' => $username]);
-            throw $this->wrongCode('totp');
-        }
-        $this->connection->executeStatement('UPDATE nfx_admin_two_factor SET totp_last_step = :s WHERE user_id = :id', ['s' => $step, 'id' => hex2bin($userId)]);
-        $this->logger->info('nfx 2FA: Anmeldung mit App-Code', ['user' => $username]);
 
         return $user;
     }
 
-    private function checkMail(UserEntityInterface $user, string $userId, string $username, array $row, string $code): ?UserEntityInterface
+    private function checkTotp(string $userId, string $username, array $row, string $code): void
     {
-        $valid = !empty($row['mail_code_hash']) && strtotime((string) $row['mail_code_expires'] . ' UTC') > time()
-            && (int) $row['mail_code_attempts'] < self::MAIL_MAX_ATTEMPTS;
+        if ($code === '') {
+            throw $this->needCode('totp');
+        }
+        $this->reserveAttempt($userId);
+        $step = Totp::match((string) $row['totp_secret'], $code, time());
+        // Ein Code gilt nur einmal (kein Wiederverwenden eines mitgelesenen Codes). Die Bedingung steht im UPDATE,
+        // damit auch zwei gleichzeitige Anfragen mit demselben Code nicht beide durchkommen.
+        if ($step === null || $this->connection->executeStatement(
+            'UPDATE nfx_admin_two_factor SET totp_last_step = :s, failed_attempts = 0 WHERE user_id = :id AND (totp_last_step IS NULL OR totp_last_step < :s)',
+            ['s' => $step, 'id' => hex2bin($userId)]
+        ) === 0) {
+            $this->logger->warning('nfx 2FA: falscher App-Code', ['user' => $username]);
+            throw $this->wrongCode($this->lockIfExhausted($userId, $username) ? 'locked' : 'totp');
+        }
+        $this->logger->info('nfx 2FA: Anmeldung mit App-Code', ['user' => $username]);
+    }
+
+    private function checkMail(string $userId, string $username, array $row, string $code): void
+    {
+        $expires = empty($row['mail_code_hash']) ? 0 : (int) strtotime($row['mail_code_expires'] . ' UTC');
+        $valid = $expires > time();
 
         if ($code === '') {
-            $this->sendMailCode($userId, $username, $row);
+            // Ein frischer Code wird nicht sofort ersetzt: kein Mail-Dauerfeuer mit einem gestohlenen Passwort.
+            if (!$valid || $expires - self::MAIL_TTL + self::MAIL_RESEND_AFTER <= time()) {
+                $this->sendMailCode($userId, $username, $row);
+            }
             throw $this->needCode('mail');
         }
         if (!$valid) {
             throw $this->wrongCode('mail-expired');
         }
-        if (!password_verify($code, (string) $row['mail_code_hash'])) {
-            $this->connection->executeStatement('UPDATE nfx_admin_two_factor SET mail_code_attempts = mail_code_attempts + 1 WHERE user_id = :id', ['id' => hex2bin($userId)]);
+        $this->reserveAttempt($userId);
+        // Hash im WHERE: von zwei gleichzeitigen Anfragen mit demselben Code kommt nur eine durch.
+        if (!password_verify($code, (string) $row['mail_code_hash']) || $this->connection->executeStatement(
+            'UPDATE nfx_admin_two_factor SET mail_code_hash = NULL, mail_code_expires = NULL, failed_attempts = 0 WHERE user_id = :id AND mail_code_hash = :h',
+            ['id' => hex2bin($userId), 'h' => $row['mail_code_hash']]
+        ) === 0) {
             $this->logger->warning('nfx 2FA: falscher Mail-Code', ['user' => $username]);
-            throw $this->wrongCode('mail');
+            throw $this->wrongCode($this->lockIfExhausted($userId, $username) ? 'locked' : 'mail');
         }
-        $this->connection->executeStatement('UPDATE nfx_admin_two_factor SET mail_code_hash = NULL, mail_code_expires = NULL, mail_code_attempts = 0 WHERE user_id = :id', ['id' => hex2bin($userId)]);
         $this->logger->info('nfx 2FA: Anmeldung mit Mail-Code', ['user' => $username]);
+    }
 
-        return $user;
+    /**
+     * Zählt den Versuch, BEVOR der Code geprüft wird, und zwar in einem einzigen UPDATE. So helfen auch viele
+     * gleichzeitige Anfragen nicht über die Grenze. Der Zähler gilt für App- und Mail-Codes und überlebt neue Mail-Codes.
+     */
+    private function reserveAttempt(string $userId): void
+    {
+        if ($this->connection->executeStatement(
+            'UPDATE nfx_admin_two_factor SET failed_attempts = failed_attempts + 1
+             WHERE user_id = :id AND failed_attempts < :max AND (locked_until IS NULL OR locked_until <= :now)',
+            ['id' => hex2bin($userId), 'max' => self::MAX_FAILED, 'now' => gmdate('Y-m-d H:i:s')]
+        ) === 0) {
+            throw $this->wrongCode('locked');
+        }
+    }
+
+    private function lockIfExhausted(string $userId, string $username): bool
+    {
+        $locked = $this->connection->executeStatement(
+            'UPDATE nfx_admin_two_factor SET locked_until = :until, failed_attempts = 0, mail_code_hash = NULL, mail_code_expires = NULL
+             WHERE user_id = :id AND failed_attempts >= :max',
+            ['id' => hex2bin($userId), 'max' => self::MAX_FAILED, 'until' => gmdate('Y-m-d H:i:s', time() + self::LOCK_SECONDS)]
+        ) > 0;
+        if ($locked) {
+            $this->logger->warning('nfx 2FA: zu viele falsche Codes, Benutzer vorübergehend gesperrt', ['user' => $username]);
+        }
+
+        return $locked;
     }
 
     private function sendMailCode(string $userId, string $username, array $row): void
@@ -111,19 +167,20 @@ class SecondFactorUserRepository implements UserRepositoryInterface
         }
         $code = str_pad((string) random_int(0, 999_999), 6, '0', \STR_PAD_LEFT);
         $this->connection->executeStatement(
-            'INSERT INTO nfx_admin_two_factor (user_id, mail_code_hash, mail_code_expires, mail_code_attempts) VALUES (:id, :h, :e, 0)
-             ON DUPLICATE KEY UPDATE mail_code_hash = :h, mail_code_expires = :e, mail_code_attempts = 0',
+            'INSERT INTO nfx_admin_two_factor (user_id, mail_code_hash, mail_code_expires) VALUES (:id, :h, :e)
+             ON DUPLICATE KEY UPDATE mail_code_hash = :h, mail_code_expires = :e',
             ['id' => hex2bin($userId), 'h' => password_hash($code, \PASSWORD_DEFAULT), 'e' => gmdate('Y-m-d H:i:s', time() + self::MAIL_TTL)]
         );
         $request = $this->requestStack->getMainRequest();
-        $host = $request?->getHost() ?? 'Shop';
+        // Shopname aus APP_URL, nicht aus dem Host-Header der Anfrage: den könnte ein Angreifer frei wählen.
+        $host = parse_url((string) $this->env('APP_URL'), \PHP_URL_HOST) ?: ($request?->getHost() ?? 'Shop');
         $ip = $request?->getClientIp() ?? 'unbekannt';
         $text = sprintf(
             "Hallo %s,\n\ndein Code für die Anmeldung im Shop-Backend von %s: %s\n\nEr gilt 10 Minuten. Anmeldung von IP %s.\nWenn du das nicht warst, ändere bitte sofort dein Passwort und sag uns Bescheid.",
             $row['first_name'] ?: $username, $host, $code, $ip
         );
         try {
-            $this->mailService->send([
+            $mail = $this->mailService->send([
                 'recipients' => [$row['email'] => $username],
                 'senderName' => $host,
                 'salesChannelId' => null,
@@ -131,8 +188,13 @@ class SecondFactorUserRepository implements UserRepositoryInterface
                 'contentPlain' => $text,
                 'contentHtml' => nl2br(htmlspecialchars($text)),
             ], Context::createDefaultContext());
+            // Shopware fängt Versandfehler selbst ab und liefert dann null statt einer Exception.
+            if ($mail === null) {
+                throw new \RuntimeException('Shopware hat die Mail nicht verschickt (Details im Shopware-Log)');
+            }
         } catch (\Throwable $e) {
-            // Sicher scheitern: ohne zugestellten Code keine Anmeldung.
+            // Sicher scheitern: ohne zugestellten Code keine Anmeldung, und der Code gilt nicht.
+            $this->connection->executeStatement('UPDATE nfx_admin_two_factor SET mail_code_hash = NULL, mail_code_expires = NULL WHERE user_id = :id', ['id' => hex2bin($userId)]);
             $this->logger->error('nfx 2FA: Mail-Code nicht versendet, Anmeldung abgelehnt', ['user' => $username, 'error' => $e->getMessage()]);
             throw $this->wrongCode('mail-failed');
         }

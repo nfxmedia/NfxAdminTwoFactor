@@ -7,16 +7,18 @@
 {% verbatim %}
     <script type="text/x-template" id="nfx-2fa-template">
         {% block sw_login_login %}
+        <p v-if="nfxError" role="alert" style="margin: 0 0 16px; padding: 12px 16px; border-radius: 4px; background: #fbe5ea; color: #c0102c;">{{ nfxError }}</p>
         <div v-if="!nfxStep">{% parent %}</div>
         <form v-else class="sw-login-login" @submit.prevent="loginUserWithPassword">
             <h2 class="sw-login__content-headline">Bestätigungscode</h2>
-            <p style="margin: 0 0 16px; color: #52667a;">
+            <p style="margin: 8px 0 16px; color: #52667a;">
                 {{ nfxStep === 'mail' ? 'Wir haben dir einen Code an deine E-Mail-Adresse geschickt (10 Minuten gültig).' : 'Gib den Code aus deiner Authenticator-App ein.' }}
             </p>
             <input v-model="nfxOtp" class="nfx-otp-input" autocomplete="one-time-code" inputmode="numeric" maxlength="6" placeholder="123456" autofocus
                    style="width: 100%; font-size: 24px; letter-spacing: 8px; text-align: center; padding: 10px; border: 1px solid #d1d9e0; border-radius: 4px; margin-bottom: 16px;">
-            <button type="submit" class="sw-button sw-button--primary sw-login__login-action" :disabled="nfxOtp.length !== 6" style="width: 100%;">Anmelden</button>
-            <p style="margin-top: 12px; text-align: center;"><a href="#" @click.prevent="nfxReset">Zurück zur Anmeldung</a></p>
+            <button type="submit" class="sw-login__login-action" :disabled="nfxOtp.length !== 6"
+                    :style="{ width: '100%', padding: '12px', border: 0, borderRadius: '4px', background: '#0870ff', color: '#fff', fontSize: '14px', fontWeight: 600, cursor: nfxOtp.length === 6 ? 'pointer' : 'default', opacity: nfxOtp.length === 6 ? 1 : 0.5 }">Anmelden</button>
+            <p style="margin-top: 12px; text-align: center;"><a href="#" @click.prevent="nfxError = ''; nfxReset()">Zurück zur Anmeldung</a></p>
         </form>
         {% endblock %}
     </script>
@@ -29,7 +31,7 @@
                 var hooked = false;
                 Shopware.Component.override('sw-login-login', {
                     template: tpl,
-                    data: function () { return { nfxStep: null, nfxOtp: '', nfxPassword: '' }; },
+                    data: function () { return { nfxStep: null, nfxOtp: '', nfxPassword: '', nfxError: '' }; },
                     methods: {
                         loginUserWithPassword: function () {
                             if (!hooked) {
@@ -43,6 +45,7 @@
                                     return cfg;
                                 });
                             }
+                            this.nfxError = '';
                             if (this.nfxStep) {
                                 this.password = this.nfxPassword;
                                 otp = this.nfxOtp;
@@ -62,10 +65,16 @@
                                 this.$emit('is-not-loading');
                                 return;
                             }
-                            if (this.nfxStep && raw.indexOf('nfx-otp-wrong') !== -1) {
+                            if (raw.indexOf('nfx-otp-wrong') !== -1) {
+                                var kind = (raw.match(/nfx-otp-wrong-([a-z-]+)/) || [])[1];
                                 this.nfxOtp = '';
-                                this.createNotificationError({ title: 'Anmeldung', message: 'Der Code ist falsch oder abgelaufen.' });
-                                if (/wrong-(mail-expired|mail-failed|no-mail)/.test(raw)) { this.nfxReset(); }
+                                // Eigene Meldung im Formular: createNotificationError gibt es auf der Login-Seite nicht in jeder Shopware-Version.
+                                this.nfxError = {
+                                    'locked': 'Zu viele falsche Codes. Die Anmeldung ist für 15 Minuten gesperrt.',
+                                    'mail-failed': 'Der Code konnte nicht per Mail verschickt werden. Bitte den Shop-Betreiber informieren.',
+                                    'no-mail': 'Für diesen Benutzer ist keine E-Mail-Adresse hinterlegt.'
+                                }[kind] || 'Der Code ist falsch oder abgelaufen.';
+                                if (kind !== 'totp' && kind !== 'mail') { this.nfxReset(); }
                                 return;
                             }
                             this.$super('handleLoginError', response);

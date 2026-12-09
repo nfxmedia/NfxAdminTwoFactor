@@ -1,30 +1,48 @@
 # NfxAdminTwoFactor
 
-Zweiter Faktor für die Shopware-Administration. Nach dem richtigen Passwort verlangt der Shop einen 6-stelligen Code: aus einer Authenticator-App oder per Mail. Ein gestohlenes Passwort allein reicht dann nicht mehr für das Backend.
+**Zweiter Faktor für die Shopware-Administration.** Nach dem richtigen Passwort verlangt der Shop einen 6-stelligen Code: aus einer Authenticator-App oder per Mail. Ein gestohlenes Passwort allein reicht dann nicht mehr für das Backend.
+
+![Codefeld auf der Login-Seite](docs/screenshots/02-code-mail.png)
 
 | | |
 |---|---|
-| Shopware | 6.6 und 6.7 (getestet mit 6.6.10.5 und 6.7.2.2) |
+| Version | 0.3.0 |
+| Shopware | 6.6 und 6.7, getestet mit 6.6.10.5, 6.6.10.32, 6.7.2.2 und 6.7.16.2 |
 | Abhängigkeiten | keine (TOTP ist im Plugin selbst gebaut) |
 | Administration-Build | nicht nötig |
-| Status | Prototyp |
+| Einrichtung | Installieren genügt. Ohne App kommt der Code per Mail. |
+| Status | Prototyp, 45 automatische Prüfungen je Shopware-Version |
 
 ## Inhalt
 
+- [Kurz erklärt](#kurz-erklärt)
 - [Warum dieses Plugin](#warum-dieses-plugin)
-- [Was der Benutzer sieht](#was-der-benutzer-sieht)
+- [So sieht es aus](#so-sieht-es-aus)
+- [Ablauf](#ablauf)
+- [Regeln für Codes und Sperre](#regeln-für-codes-und-sperre)
 - [Was nicht betroffen ist](#was-nicht-betroffen-ist)
 - [Voraussetzungen](#voraussetzungen)
 - [Installation](#installation)
 - [Authenticator-App einrichten](#authenticator-app-einrichten)
 - [Notschalter](#notschalter)
+- [Sperre aufheben](#sperre-aufheben)
 - [Update und Deinstallation](#update-und-deinstallation)
+- [Fragen und Antworten](#fragen-und-antworten)
+- [Fehlersuche](#fehlersuche)
 - [Technik](#technik)
 - [Gespeicherte Daten](#gespeicherte-daten)
 - [Protokoll](#protokoll)
-- [Grenzen](#grenzen)
+- [Sicherheit](#sicherheit)
+- [Tests](#tests)
+- [Was noch besser werden kann](#was-noch-besser-werden-kann)
+- [Änderungen](#änderungen)
 - [Aufbau](#aufbau)
-- [Getestet](#getestet)
+
+## Kurz erklärt
+
+1. **Installieren, fertig.** Ab dann braucht jeder Admin-Benutzer nach dem Passwort einen Code. Ohne weitere Einrichtung kommt der Code per Mail.
+2. **App ist sicherer als Mail.** Für jeden Benutzer lässt sich per Konsole eine Authenticator-App einrichten. Dann gilt nur noch die App.
+3. **Kein Weg vorbei.** Das Plugin sitzt an der Passwortprüfung von Shopware. Es greift bei jedem Passwort-Login, auch bei „Passwort bestätigen“ von außen.
 
 ## Warum dieses Plugin
 
@@ -34,41 +52,95 @@ Andere 2FA-Plugins prüfen den Code nur beim normalen Login. Shopware kennt aber
 
 Dieses Plugin sitzt deshalb direkt an der Passwortprüfung von Shopware. Es greift bei jedem Passwort-Login, auch bei `user-verified`.
 
-## Was der Benutzer sieht
+## So sieht es aus
 
-1. Der Benutzer gibt wie immer Benutzername und Passwort ein.
-   - Bei falschem Passwort kommt die normale Fehlermeldung von Shopware. Es gibt keinen Code und keine Mail.
-2. Stimmt das Passwort, zeigt die Login-Seite das Feld „Bestätigungscode“.
-   - **Mit eingerichteter Authenticator-App:** Der Benutzer gibt den Code aus der App ein.
-   - **Ohne App:** Der Shop schickt einen Code an die Mailadresse des Admin-Benutzers. Die Mail nennt den Shop, den Code und die IP-Adresse der Anmeldung.
-3. Mit dem richtigen Code ist der Benutzer angemeldet.
-   - Bei falschem Code kommt „Der Code ist falsch oder abgelaufen.“
-   - Ist der Mail-Code verfallen, geht die Seite zurück zur Anmeldung. Ein neuer Login schickt einen neuen Code.
-   - „Zurück zur Anmeldung“ bricht den Vorgang ab.
-4. „Passwort bestätigen“ im Backend, zum Beispiel beim Bearbeiten eines Benutzers, braucht keinen neuen Code. Das gilt nur, wenn der Benutzer schon angemeldet ist. Ein `user-verified`-Login von außen ohne eigene Sitzung braucht einen Code.
+Die Bilder stammen aus Shopware 6.7.16.2. In 6.6 sieht die Login-Seite anders aus, das Codefeld arbeitet gleich ([Bild aus 6.6](docs/screenshots/10-code-mail-sw66.png)).
+
+**1. Anmeldung wie immer: Benutzername und Passwort.**
+
+![Login](docs/screenshots/01-login.png)
+
+**2. Stimmt das Passwort, fragt die Seite nach dem Code.** Ohne App schickt der Shop den Code per Mail.
+
+![Codefeld, Code per Mail](docs/screenshots/02-code-mail.png)
+
+**3. Die Mail nennt den Shop, den Code und die IP-Adresse der Anmeldung.**
+
+![Mail mit Code](docs/screenshots/09-mail.png)
+
+**4. Mit eingerichteter App fragt die Seite nach dem Code aus der App.** Es geht keine Mail raus.
+
+![Codefeld, Code aus der App](docs/screenshots/06-code-app.png)
+
+**5. Falscher Code: Meldung direkt im Formular.** Der Benutzer kann es sofort noch einmal versuchen.
+
+![Falscher Code](docs/screenshots/03-code-falsch.png)
+
+**6. Nach 5 falschen Codes ist die Anmeldung für 15 Minuten gesperrt.**
+
+![Gesperrt](docs/screenshots/07-gesperrt.png)
+
+**7. „Passwort bestätigen“ im Backend braucht keinen neuen Code.** Der Benutzer ist ja schon angemeldet.
+
+![Passwort bestätigen](docs/screenshots/08-passwort-bestaetigen.png)
+
+## Ablauf
+
+```mermaid
+flowchart TD
+    A[Benutzername + Passwort] --> B{Passwort richtig?}
+    B -- nein --> X[Fehler von Shopware<br>kein Code, keine Mail]
+    B -- ja --> N{Notschalter an?}
+    N -- ja --> OK[Angemeldet<br>Warnung im Log]
+    N -- nein --> S{Passwort bestätigen<br>mit eigener Sitzung?}
+    S -- ja --> OK2[Bestätigt, kein Code nötig]
+    S -- nein --> L{Gesperrt?}
+    L -- ja --> G[Abgelehnt<br>15 Minuten warten]
+    L -- nein --> T{App eingerichtet?}
+    T -- ja --> C1[Code aus der App]
+    T -- nein --> M[Code per Mail]
+    C1 --> P{Code richtig?}
+    M --> P
+    P -- ja --> OK3[Angemeldet]
+    P -- nein --> F[Fehlversuch zählt<br>beim 5. kommt die Sperre]
+```
+
+## Regeln für Codes und Sperre
 
 | | App-Code | Mail-Code |
 |---|---|---|
 | Gültig | 30 Sekunden, ±1 Schritt Uhrabweichung | 10 Minuten |
 | Mehrfach nutzbar | nein, jeder Code gilt einmal | nein, jeder Code gilt einmal |
-| Falsche Versuche | unbegrenzt, jeder einzeln abgelehnt | nach 5 Fehlversuchen verfällt der Code |
+| Neuer Code | alle 30 Sekunden in der App | frühestens 60 Sekunden nach dem letzten; vorher bleibt der alte gültig |
 | Gespeichert | Schlüssel der App | nur ein Hash des Codes |
+
+**Sperre:** Nach 5 falschen Codes ist der Benutzer 15 Minuten gesperrt. Der Zähler gilt für App- und Mail-Codes zusammen. Ein neuer Mail-Code setzt ihn nicht zurück, nur eine erfolgreiche Anmeldung. Während der Sperre gibt es keine Mail und keine Prüfung, auch nicht mit dem richtigen Code.
+
+Ein falsches Passwort zählt hier nicht mit. Dafür ist weiter Shopware zuständig.
 
 ## Was nicht betroffen ist
 
 - **Integrationen** (`client_credentials`, z. B. ERP, Warenwirtschaft, Apps): melden sich weiter ohne Code an.
 - **Laufende Sitzungen** (Refresh-Token): Wer beim Installieren schon angemeldet ist, bleibt angemeldet, bis die Sitzung abläuft. Wer alle sofort abmelden will, leert danach die Tabelle `refresh_token`.
 - **Kundenkonten im Shop** (Storefront): nicht betroffen, das Plugin gilt nur für Admin-Benutzer.
+- **Anmeldung über SSO** (Shopware 6.7, nur wo eingerichtet): läuft nicht über das Passwort und bekommt keinen Code von diesem Plugin.
 
 ## Voraussetzungen
 
-- Jeder Admin-Benutzer hat eine Mailadresse, die er auch liest. Ohne Mailadresse und ohne App kann er sich nicht mehr anmelden.
+- Jeder Admin-Benutzer hat eine Mailadresse, die er auch liest. Ohne erreichbare Mailadresse und ohne App kann er sich nicht mehr anmelden.
 - Der Shop verschickt Mails (Mailer in den Systemeinstellungen). Kann der Shop die Mail nicht senden, lehnt er die Anmeldung ab. So kommt niemand ohne Code durch.
+- Die Uhr des Servers stimmt (NTP). App-Codes hängen an der Uhrzeit.
 - Serverzugang (SSH) für Installation, App-Einrichtung und Notschalter.
 
 ## Installation
 
-Ordner nach `custom/plugins/NfxAdminTwoFactor` kopieren, dann:
+Ordner nach `custom/plugins/NfxAdminTwoFactor` bringen, zum Beispiel:
+
+```bash
+git clone https://github.com/nfxmedia/NfxAdminTwoFactor.git custom/plugins/NfxAdminTwoFactor
+```
+
+Dann:
 
 ```bash
 bin/console plugin:refresh
@@ -78,7 +150,12 @@ bin/console cache:clear
 
 Ab jetzt braucht jeder Admin-Benutzer einen Code. Solange keine App eingerichtet ist, kommt er per Mail.
 
-Empfehlung: Erst auf einer Stage installieren, dort mit einem eigenen Admin-Benutzer anmelden und den Mail-Code prüfen. Erst danach auf Live.
+**Vor Live prüfen** (auf einer Stage, mit einem eigenen Admin-Benutzer):
+
+1. In einem privaten Browserfenster anmelden. Das Feld „Bestätigungscode“ erscheint.
+2. Die Mail kommt an. Sonst zuerst den Mailversand reparieren.
+3. Der Code aus der Mail meldet an.
+4. Den Notschalter einmal an- und wieder ausschalten, damit der Weg im Ernstfall bekannt ist.
 
 Hinweis für macOS: `tar` legt `._*`-Dateien an, die die Migration brechen. Beim Packen `COPYFILE_DISABLE=1` setzen oder die Dateien auf dem Server löschen.
 
@@ -90,10 +167,18 @@ Passende Apps: Google Authenticator, Microsoft Authenticator, 1Password, Bitward
 bin/console nfx:2fa:totp <benutzername> --issuer "Mein Shop"
 ```
 
-- Der Befehl gibt einen `otpauth://`-Link aus. Diesen in einen QR-Code umwandeln und mit der App scannen, oder den Schlüssel aus dem Link in der App von Hand eingeben.
+Ausgabe:
+
+```
+otpauth://totp/Mein%20Shop:admin?secret=FW6GE4EE7NTCXXT4WY6GL5CF5SQY2HCH&issuer=Mein%20Shop
+```
+
+- Diesen Link als QR-Code mit der App scannen. Auf dem Server geht das zum Beispiel mit `qrencode -t ansiutf8 'otpauth://…'`. Oder den Wert hinter `secret=` in der App von Hand eingeben.
+- Keinen QR-Dienst im Internet benutzen. Der Link ist der Schlüssel.
 - `--issuer` ist der Name, unter dem der Eintrag in der App steht. Standard: `Shopware`.
 - Den Link sicher an den Benutzer geben, nicht per Mail oder Chat. Wer den Link hat, kann Codes erzeugen.
 - Ab sofort bekommt dieser Benutzer keine Mail-Codes mehr, nur noch die App gilt.
+- Der Befehl ersetzt einen vorhandenen Schlüssel. Die alte App-Einrichtung gilt dann nicht mehr.
 
 **App entfernen** (z. B. Handy verloren oder neues Handy):
 
@@ -101,39 +186,126 @@ bin/console nfx:2fa:totp <benutzername> --issuer "Mein Shop"
 bin/console nfx:2fa:totp <benutzername> --remove
 ```
 
-Danach meldet sich der Benutzer wieder mit Code per Mail an. Für ein neues Handy die App danach neu einrichten. Der alte Schlüssel gilt dann nicht mehr.
+Danach meldet sich der Benutzer wieder mit Code per Mail an. Für ein neues Handy die App danach neu einrichten.
 
 ## Notschalter
 
 Für den Fall, dass niemand mehr ins Backend kommt, zum Beispiel weil der Mailversand ausfällt.
 
-In die `.env` oder `.env.local` des Shops schreiben:
+In die `.env.local` des Shops schreiben:
 
 ```
 NFX_2FA_DISABLED=1
 ```
 
-Dann gilt wieder die normale Anmeldung ohne Code. Das Protokoll vermerkt jede solche Anmeldung als Warnung. Nach dem Problem die Zeile wieder entfernen.
+Dann gilt wieder die normale Anmeldung ohne Code. Das wirkt sofort, ohne `cache:clear`. Das Protokoll vermerkt jede solche Anmeldung als Warnung. Nach dem Problem die Zeile wieder entfernen.
 
 Wenn der Shop eine kompilierte `.env.local.php` nutzt (`composer dump-env`), gehört der Wert dort hinein.
+
+Der Notschalter braucht Serverzugang. Über das Backend oder die API lässt er sich nicht setzen.
+
+## Sperre aufheben
+
+Die Sperre endet nach 15 Minuten von selbst. Wer nicht warten kann, hebt sie in der Datenbank auf:
+
+```sql
+UPDATE nfx_admin_two_factor t JOIN user u ON u.id = t.user_id
+SET t.locked_until = NULL, t.failed_attempts = 0
+WHERE u.username = 'benutzername';
+```
+
+Eine Sperre ohne eigenes Zutun ist ein Warnzeichen: Jemand kennt das Passwort dieses Benutzers. Dann das Passwort ändern.
 
 ## Update und Deinstallation
 
 Update: neue Version nach `custom/plugins/NfxAdminTwoFactor` kopieren, dann
 
 ```bash
+bin/console plugin:refresh
 bin/console plugin:update NfxAdminTwoFactor
 bin/console cache:clear
 ```
 
+Das Update von 0.2.0 auf 0.3.0 ergänzt zwei Spalten in der Tabelle. Eingerichtete Apps bleiben erhalten.
+
 Deinstallation:
 
 ```bash
+# Daten behalten (eingerichtete Apps sind nach einer neuen Installation noch da)
+bin/console plugin:uninstall NfxAdminTwoFactor --keep-user-data
+
+# Alles löschen, auch die Tabelle nfx_admin_two_factor
 bin/console plugin:uninstall NfxAdminTwoFactor
+
 bin/console cache:clear
 ```
 
-Danach gilt wieder die normale Anmeldung. Die Tabelle `nfx_admin_two_factor` bleibt stehen. Bei einer neuen Installation sind die eingerichteten Apps also noch da. Wer sie ganz entfernen will, löscht die Tabelle von Hand.
+Danach gilt wieder die normale Anmeldung ohne Code.
+
+## Fragen und Antworten
+
+**Gilt das für alle Admin-Benutzer?**
+Ja. Es gibt keine Ausnahmen je Benutzer oder Rolle.
+
+**Muss ich nach der Installation etwas einrichten?**
+Nein. Der Code kommt per Mail an die Adresse des Admin-Benutzers. Die App ist freiwillig, aber sicherer.
+
+**Kann ein Benutzer die App selbst einrichten?**
+Nein. Das geht bisher nur per Konsole auf dem Server.
+
+**Handy verloren. Was nun?**
+`bin/console nfx:2fa:totp <benutzername> --remove`. Dann kommt der Code wieder per Mail.
+
+**Die Mail kommt nicht an.**
+Spam-Ordner prüfen. Dann den Mailversand des Shops prüfen und ins Protokoll schauen (siehe [Fehlersuche](#fehlersuche)). Bis das läuft, hilft der [Notschalter](#notschalter).
+
+**Ich bin gesperrt.**
+15 Minuten warten oder die [Sperre aufheben](#sperre-aufheben).
+
+**Warum kommt beim zweiten Versuch keine neue Mail?**
+Der Shop schickt frühestens nach 60 Sekunden einen neuen Code. Bis dahin gilt der Code aus der letzten Mail.
+
+**Mehrere Personen teilen sich einen Admin-Benutzer.**
+Besser jeder Person einen eigenen Benutzer geben. Sonst: Der Mail-Code geht an eine Adresse. Den App-Schlüssel kann man auf mehreren Handys einrichten.
+
+**Mein Skript meldet sich mit Benutzer und Passwort an der API an.**
+Es braucht jetzt einen Code und läuft so nicht mehr unbeaufsichtigt. Auf eine Integration umstellen (Einstellungen → System → Integrationen). Integrationen brauchen keinen Code.
+
+**Braucht „Passwort bestätigen“ im Backend einen Code?**
+Nein, wenn der Benutzer angemeldet ist. Ja, wenn die Anfrage von außen ohne Sitzung kommt.
+
+**Geht „Passwort vergessen“ noch?**
+Ja, wie bisher per Mail. Nach dem neuen Passwort ist weiter ein Code nötig.
+
+**In welcher Sprache sind Codefeld und Mail?**
+Deutsch. Andere Sprachen gibt es noch nicht.
+
+**Läuft das mit mehreren App-Servern?**
+Ja. Codes, Zähler und Sperre liegen in der Datenbank.
+
+**Was passiert mit Benutzern, die schon angemeldet sind?**
+Sie bleiben angemeldet, bis ihre Sitzung abläuft (siehe [Was nicht betroffen ist](#was-nicht-betroffen-ist)).
+
+**Bremst das Plugin den Shop?**
+Nein. Es arbeitet nur bei der Anmeldung im Backend.
+
+## Fehlersuche
+
+| Zeichen | Ursache | Lösung |
+|---|---|---|
+| Meldung „Der Code konnte nicht per Mail verschickt werden“ | Mailversand des Shops scheitert | Mailer in den Systemeinstellungen prüfen, Details im Shopware-Log. Bis dahin Notschalter. |
+| Codefeld erscheint, aber keine Mail | Mail im Spam, falsche Adresse am Benutzer, oder Versand in Shopware abgeschaltet („Mailversand deaktivieren“, Staging-Modus) | Adresse und Einstellung prüfen. Diesen Fall kann das Plugin nicht erkennen. |
+| Codefeld erscheint nicht, Login geht ohne Code | Notschalter gesetzt oder Plugin nicht aktiv | `.env.local` prüfen, `bin/console plugin:list` |
+| Codefeld erscheint nicht, Login scheitert mit allgemeinem Fehler | Alter Stand der Login-Seite im Cache | `bin/console cache:clear`, Browser neu laden |
+| App-Code immer falsch | Uhr von Server oder Handy geht falsch, oder Schlüssel wurde neu erzeugt | Uhrzeit prüfen, App neu einrichten |
+| „Zu viele falsche Codes“ | 5 Fehlversuche | 15 Minuten warten oder [Sperre aufheben](#sperre-aufheben) |
+| Migration bricht beim Installieren | `._*`-Dateien von macOS im Plugin-Ordner | Dateien löschen, neu installieren |
+
+Alle Meldungen des Plugins im Log finden:
+
+```bash
+grep "nfx 2FA" var/log/*.log | tail -20
+```
 
 ## Technik
 
@@ -142,10 +314,18 @@ Das Plugin dekoriert den Dienst `Shopware\Core\Framework\Api\OAuth\UserRepositor
 1. Erst prüft Shopware Benutzer und Passwort wie immer. Ist das Passwort falsch, endet der Vorgang dort.
 2. Bei anderen Anmeldearten (`client_credentials`, `refresh_token`) tut das Plugin nichts.
 3. Bei `scope=user-verified` mit gültigem Zugriffstoken desselben Benutzers lässt es ohne Code durch („Passwort bestätigen“).
-4. Sonst liest es den Code aus dem Feld `nfx_otp` der Anfrage an `/api/oauth/token`.
+4. Ist der Benutzer gesperrt, lehnt es ab.
+5. Sonst liest es den Code aus dem Feld `nfx_otp` der Anfrage an `/api/oauth/token`.
    - App eingerichtet: Prüfung gegen die App.
    - Keine App und kein Code: neuer Mail-Code, Antwort „Code nötig“.
    - Keine App, Code da: Prüfung gegen den Mail-Code.
+
+Zwei Einzelheiten, die für die Sicherheit zählen:
+
+- **Zählen vor dem Prüfen.** Jeder Versuch erhöht den Zähler in einem einzigen `UPDATE`, bevor der Code geprüft wird. Viele gleichzeitige Anfragen kommen so nicht über 5 Versuche.
+- **Einlösen in einem Schritt.** Ein Code wird mit einem `UPDATE` samt Bedingung verbraucht. Von zwei gleichzeitigen Anfragen mit demselben Code kommt nur eine durch.
+
+Shopware 6.7 fragt den Benutzer je Anfrage zweimal ab. Das Plugin merkt sich deshalb für die laufende Anfrage, dass der Code schon geprüft ist.
 
 ### Anmeldung über die API
 
@@ -167,16 +347,19 @@ Automatische Abläufe sollten eine Integration nutzen statt eines Admin-Benutzer
 
 ### Antworten
 
-| HTTP | Kennung im Fehler | Bedeutung |
+Die Kennung steht im Feld `detail` des Fehlers.
+
+| HTTP | Kennung | Bedeutung |
 |---|---|---|
 | 400 | Shopware-Standard | Benutzername oder Passwort falsch |
 | 401 | `nfx-otp-totp` | Passwort richtig, App-Code fehlt |
-| 401 | `nfx-otp-mail` | Passwort richtig, Mail-Code verschickt |
+| 401 | `nfx-otp-mail` | Passwort richtig, Mail-Code verschickt (oder letzter Code jünger als 60 Sekunden) |
 | 401 | `nfx-otp-wrong-totp` | App-Code falsch oder schon benutzt |
 | 401 | `nfx-otp-wrong-mail` | Mail-Code falsch |
-| 401 | `nfx-otp-wrong-mail-expired` | Mail-Code abgelaufen oder 5 Fehlversuche |
+| 401 | `nfx-otp-wrong-mail-expired` | kein gültiger Mail-Code (abgelaufen oder schon benutzt) |
 | 401 | `nfx-otp-wrong-mail-failed` | Mail konnte nicht verschickt werden |
 | 401 | `nfx-otp-wrong-no-mail` | Benutzer hat keine Mailadresse |
+| 401 | `nfx-otp-wrong-locked` | zu viele falsche Codes, 15 Minuten gesperrt |
 | 200 | – | angemeldet |
 
 ### Codefeld auf der Login-Seite
@@ -186,6 +369,7 @@ Auf der Login-Seite lädt Shopware keine Plugin-Skripte. Das Plugin erweitert de
 - Shopware 6.7: Registrierung über `window._swLoginOverrides`.
 - Shopware 6.6: Registrierung direkt nach dem Laden der Administration.
 - Für „Passwort bestätigen“ schickt die Seite das eigene Zugriffstoken mit. Daran erkennt das Plugin die eigene Sitzung.
+- Fehlermeldungen stehen im Formular selbst. Das hängt nicht von Bausteinen ab, die sich zwischen Shopware-Versionen ändern.
 
 ## Gespeicherte Daten
 
@@ -198,7 +382,9 @@ Eigene Tabelle `nfx_admin_two_factor`, eine Zeile je Benutzer:
 | `totp_last_step` | zuletzt benutzter App-Code, damit er kein zweites Mal gilt |
 | `mail_code_hash` | Hash des aktuellen Mail-Codes, nach erfolgreicher Anmeldung gelöscht |
 | `mail_code_expires` | Ablaufzeit des Mail-Codes (UTC) |
-| `mail_code_attempts` | Fehlversuche für den aktuellen Mail-Code |
+| `failed_attempts` | falsche Codes seit der letzten erfolgreichen Anmeldung |
+| `locked_until` | Ende der Sperre (UTC), leer ohne Sperre |
+| `mail_code_attempts` | aus 0.2.0, nicht mehr benutzt |
 
 Die Daten liegen bewusst nicht in Custom Fields. Custom Fields kann jeder Admin über die API lesen, diese Tabelle nicht.
 
@@ -207,56 +393,150 @@ Die Daten liegen bewusst nicht in Custom Fields. Custom Fields kann jeder Admin 
 Das Plugin schreibt ins normale Shopware-Log (`var/log/`), Zeilen beginnen mit `nfx 2FA:`.
 
 - Info: Anmeldung mit App-Code, Anmeldung mit Mail-Code, Mail-Code verschickt.
-- Warnung: falscher App-Code, falscher Mail-Code, Anmeldung mit aktivem Notschalter.
+- Warnung: falscher App-Code, falscher Mail-Code, Benutzer gesperrt, Anmeldung mit aktivem Notschalter.
 - Fehler: Mail nicht verschickt, Benutzer ohne Mailadresse.
 
 Codes und Passwörter stehen nie im Log, nur der Benutzername.
 
-## Grenzen
+Beispiel:
 
-- **Prototyp:** Getestet auf Testshops, noch nicht lange im Einsatz. Vor Live immer erst auf einer Stage mit einem eigenen Admin-Benutzer prüfen.
-- **Einrichtung nur per Konsole:** Es gibt keine Oberfläche im Backend für die App. Ein Benutzer kann seine App nicht selbst einrichten.
-- **Mail-Code wird neu erzeugt:** Jeder Login mit richtigem Passwort ohne Code erzeugt einen neuen Mail-Code und setzt die Fehlversuche zurück. Dafür braucht man aber das Passwort.
-- **App-Schlüssel im Klartext:** `totp_secret` liegt lesbar in der Datenbank, wie bei TOTP üblich. Wer die Datenbank lesen kann, kann App-Codes erzeugen.
-- **Mail als zweiter Faktor:** Wer das Postfach des Benutzers hat, hat auch den Code. Die Authenticator-App ist deshalb sicherer.
-- **Bestehende Sitzungen** bleiben nach der Installation gültig, bis sie ablaufen (siehe oben).
+```
+app.INFO: nfx 2FA: Mail-Code verschickt {"user":"admin"}
+app.WARNING: nfx 2FA: falscher Mail-Code {"user":"admin"}
+app.WARNING: nfx 2FA: zu viele falsche Codes, Benutzer vorübergehend gesperrt {"user":"admin"}
+```
+
+## Sicherheit
+
+### Wovor das Plugin schützt
+
+Der Angreifer kennt Benutzername und Passwort eines Admin-Benutzers. Er hat keinen Zugriff auf das Postfach, das Handy oder den Server. Dann kommt er nicht ins Backend:
+
+- Jeder Passwort-Login braucht einen Code, auch `user-verified` von außen.
+- Raten hilft nicht: 5 Versuche, dann 15 Minuten Sperre. Das sind höchstens 480 Versuche am Tag bei 1.000.000 möglichen Codes.
+- Ein mitgelesener Code lässt sich nicht noch einmal benutzen.
+
+### Audit vom 09.12.2026
+
+Geprüft: der ganze Code, alle Anmeldewege von Shopware 6.6 und 6.7, dazu Tests gegen vier Shopware-Versionen. Diese Punkte sind gefunden und in 0.3.0 behoben:
+
+| # | Schwere | Fund in 0.2.0 | Stand 0.3.0 |
+|---|---|---|---|
+| 1 | hoch | Mit Shopware 6.7.16 scheiterte jede Anmeldung mit richtigem Code. Shopware fragt den Benutzer dort zweimal je Anfrage ab, der Code war beim zweiten Mal verbraucht. | behoben |
+| 2 | hoch | Scheiterte der Mailversand, merkte das Plugin es nicht. Shopware fängt den Fehler selbst ab. Der Benutzer sah das Codefeld, bekam aber nie eine Mail. | behoben: Anmeldung wird abgelehnt, klare Meldung, kein Code bleibt gültig |
+| 3 | mittel | Codes ließen sich unbegrenzt raten. App-Codes hatten keine Grenze. Beim Mail-Code setzte jeder neue Code den Zähler zurück. | behoben: gemeinsamer Zähler, Sperre nach 5 Fehlversuchen |
+| 4 | mittel | Mit dem Passwort ließen sich beliebig viele Mails an den Benutzer auslösen. | behoben: neuer Code frühestens nach 60 Sekunden, keine Mail während der Sperre |
+| 5 | niedrig | Zwei gleichzeitige Anfragen mit demselben Code kamen beide durch. | behoben: Einlösen in einem Schritt |
+| 6 | niedrig | Der Shopname in der Mail kam aus dem Host-Header der Anfrage. Den kann ein Angreifer wählen. | behoben: Name aus `APP_URL` |
+| 7 | niedrig | Nach einem falschen Code blieb die Login-Seite in neuen 6.7-Versionen im Ladezustand hängen. | behoben: Meldung im Formular |
+| 8 | Hinweis | Die Deinstallation ließ die Tabelle immer stehen. | Shopware-Standard: bleibt nur mit `--keep-user-data` |
+
+Ohne Fund geprüft: kein Weg an der Codepflicht vorbei über `user-verified`, fremde oder erfundene Tokens, Refresh-Token oder den Autorisierungs-Code-Weg von 6.7. Die Tabelle ist nicht über die API lesbar. Kein Code und kein Passwort im Log. Die Mail maskiert HTML.
+
+### Grenzen, die bleiben
+
+- **Mail als zweiter Faktor:** Wer das Postfach des Benutzers hat, bekommt den Code. Er kann über „Passwort vergessen“ auch das Passwort neu setzen. Für Benutzer ohne App ist das Postfach dann der einzige Schutz. Die App ist deshalb sicherer.
+- **App-Schlüssel im Klartext:** `totp_secret` liegt lesbar in der Datenbank. Wer die Datenbank oder ein Backup lesen kann, kann App-Codes erzeugen.
+- **Code im Betreff der Mail:** Bequem, aber auf einem gesperrten Handy in der Vorschau sichtbar.
+- **Sperre als Störmittel:** Wer das Passwort kennt, kann den Benutzer immer wieder 15 Minuten aussperren. Er kommt damit nicht hinein, und die Sperre zeigt, dass das Passwort bekannt ist.
+- **Bestehende Sitzungen** bleiben nach der Installation gültig, bis sie ablaufen.
+- **Keine Ersatzcodes:** Bei verlorenem Handy hilft nur jemand mit Serverzugang.
+- **Abgeschalteter Mailversand** (Einstellung in Shopware) sieht für das Plugin wie ein erfolgreicher Versand aus.
+- **Prototyp:** Getestet auf Testshops, noch nicht lange im Einsatz. Vor Live immer erst auf einer Stage prüfen.
+
+Eine Sicherheitslücke gefunden? Bitte direkt an nfx melden, nicht als öffentliches Issue.
+
+## Tests
+
+Zwei Prüfungen liegen im Ordner `tests/`:
+
+| Datei | Prüft |
+|---|---|
+| `tests/totp-rfc6238.php` | die TOTP-Berechnung gegen die Testwerte aus RFC 6238 |
+| `tests/api-test.sh` | 45 Fälle über die API gegen einen laufenden Testshop |
+
+So läuft der Test gegen einen frischen Shop in Docker:
+
+```bash
+docker run -d --name nfx2fa-test -p 127.0.0.1:18672:80 \
+  -v "$PWD":/var/www/html/custom/plugins/NfxAdminTwoFactor dockware/shopware:6.7.16.2
+```
+
+```bash
+docker exec nfx2fa-test sh -c 'cd /var/www/html && bin/console plugin:refresh && bin/console plugin:install --activate NfxAdminTwoFactor && bin/console cache:clear'
+```
+
+```bash
+tests/api-test.sh nfx2fa-test 18672
+```
+
+Das Skript nur gegen Testshops fahren. Es leert die Tabelle des Plugins und legt einen Benutzer an.
+
+### Ergebnis vom 09.12.2026
+
+| | 6.6.10.5 | 6.6.10.32 | 6.7.2.2 | 6.7.16.2 |
+|---|---|---|---|---|
+| API-Test, 45 Fälle | 45 ok | 45 ok | 45 ok | 45 ok |
+| Login im Browser mit Mail-Code | ok | ok | ok | ok |
+| Login im Browser mit App-Code | ok | ok | ok | ok |
+| Falscher Code und Sperre im Browser | ok | ok | ok | ok |
+| „Passwort bestätigen“ im Backend | ok | ok | ok | ok |
+| Update von 0.2.0 auf 0.3.0 | ok | ok | ok | ok |
+| Neuinstallation und Deinstallation | ok | – | – | ok |
+
+Die 45 Fälle im Überblick:
+
+| Bereich | Fälle |
+|---|---|
+| Code per Mail | falsches Passwort (keine Mail), Code nötig, keine zweite Mail unter 60 Sekunden, falscher Code, richtiger Code, Code zweimal benutzt, `user-verified` ohne Code, falsches Passwort mit richtigem Code |
+| Gleichzeitigkeit | derselbe Code in zwei gleichzeitigen Anfragen (genau eine kommt durch), 12 falsche Codes gleichzeitig (höchstens 5 werden geprüft) |
+| Sperre | Sperre beim 5. Fehlversuch, richtiger Code während der Sperre, keine Mail während der Sperre, Anmeldung nach der Sperre, Zähler überlebt neuen Mail-Code |
+| Mailversand kaputt | Anmeldung abgelehnt, kein Code gespeichert |
+| Authenticator-App | Einrichten per Befehl, Code nötig (keine Mail), falscher Code, richtiger Code, Code zweimal benutzt, älterer Code |
+| Passwort bestätigen | mit eigener Sitzung, mit Sitzung eines anderen Benutzers, mit erfundenem Token, ohne Token, eigene Sitzung mit falschem Passwort, eigene Sitzung bei normalem Login |
+| Rest | Integration ohne Code, Refresh-Token ohne Code, Notschalter an und aus, App entfernen, Tabelle nicht über die API lesbar |
+
+## Was noch besser werden kann
+
+Nach Nutzen geordnet. Nichts davon ist in 0.3.0 enthalten.
+
+1. **Einrichtung im Backend:** Jeder Benutzer richtet seine App selbst ein, mit QR-Code im Profil. Heute braucht das jemanden mit Serverzugang.
+2. **Ersatzcodes:** Zehn Einmal-Codes für den Fall „Handy weg“.
+3. **App-Schlüssel verschlüsselt speichern:** Dann reicht ein Datenbank-Backup allein nicht mehr für App-Codes.
+4. **App zur Pflicht machen:** Je Benutzer oder Rolle festlegen, dass Mail nicht genügt.
+5. **Mail an den Benutzer bei Sperre:** „Jemand kennt dein Passwort.“
+6. **Englische Texte** für Codefeld und Mail.
+7. **Befehl zum Entsperren** statt SQL.
+
+## Änderungen
+
+### 0.3.0 (09.12.2026)
+
+- Läuft jetzt mit Shopware 6.7.16. Mit 0.2.0 scheiterte dort jede Anmeldung.
+- Sperre: 15 Minuten nach 5 falschen Codes, für App und Mail gemeinsam.
+- Scheitert der Mailversand, lehnt der Shop die Anmeldung mit klarer Meldung ab.
+- Neuer Mail-Code frühestens nach 60 Sekunden.
+- Ein Code lässt sich auch mit gleichzeitigen Anfragen nur einmal einlösen.
+- Shopname in der Mail aus `APP_URL` statt aus dem Host-Header.
+- Fehlermeldungen stehen im Formular. Nach falschem Code bleibt die Seite nicht mehr im Ladezustand.
+- Deinstallation ohne `--keep-user-data` löscht die Tabelle.
+- Neu: Tests in `tests/`.
+
+### 0.2.0 (13.11.2026)
+
+- Erster Stand: Code aus der App oder per Mail, Notschalter, Befehl `nfx:2fa:totp`.
 
 ## Aufbau
 
 | Datei | Aufgabe |
 |---|---|
-| `src/NfxAdminTwoFactor.php` | Plugin-Klasse |
-| `src/Auth/SecondFactorUserRepository.php` | Decorator auf den OAuth-`UserRepository`, prüft App- oder Mail-Code, verschickt die Mail |
+| `src/NfxAdminTwoFactor.php` | Plugin-Klasse, räumt bei der Deinstallation auf |
+| `src/Auth/SecondFactorUserRepository.php` | Decorator auf den OAuth-`UserRepository`: prüft App- oder Mail-Code, zählt Fehlversuche, sperrt, verschickt die Mail |
 | `src/Auth/Totp.php` | TOTP nach RFC 6238 (SHA1, 30 Sekunden, 6 Stellen) ohne Fremdbibliothek |
 | `src/Command/TotpCommand.php` | Konsolenbefehl `nfx:2fa:totp` zum Einrichten und Entfernen der App |
 | `src/Migration/Migration1763030000AdminTwoFactor.php` | legt die Tabelle `nfx_admin_two_factor` an |
+| `src/Migration/Migration1765300000LoginLock.php` | ergänzt Zähler und Sperre |
 | `src/Resources/config/services.xml` | registriert Decorator und Befehl |
 | `src/Resources/views/administration/index.html.twig` | Codefeld auf der Login-Seite |
-
-## Getestet
-
-Mit Shopware 6.6.10.5 und 6.7.2.2, alle Fälle gleich. Fälle 1–19 über die API, dazu das Codefeld im Browser.
-
-| # | Fall | Ergebnis |
-|---|---|---|
-| 1 | falsches Passwort | 400, keine Mail |
-| 2 | richtiges Passwort ohne Code | 401 „Code nötig“, Mail kommt |
-| 3 | falscher Mail-Code | 401 |
-| 4 | richtiger Mail-Code | 200 |
-| 5 | derselbe Mail-Code noch einmal | 401 |
-| 6 | `scope=user-verified` ohne Code | 401 |
-| 7 | falsches Passwort mit gültigem Code | 400 |
-| 8 | richtiger Mail-Code nach 5 Fehlversuchen | 401 (verfallen) |
-| 9 | App eingerichtet, ohne Code | 401 „App-Code nötig“, keine Mail |
-| 10 | falscher App-Code | 401 |
-| 11 | richtiger App-Code | 200 |
-| 12 | derselbe App-Code noch einmal | 401 |
-| 13 | `scope=user-verified` mit App, ohne Code | 401 |
-| 14 | Passwort bestätigen mit eigener Sitzung | 200 |
-| 15 | … mit Sitzung eines anderen Benutzers | 401 |
-| 16 | … mit erfundenem Token | 401 |
-| 17 | … ohne Token | 401 |
-| 18 | eigene Sitzung, aber normaler Login | 401 |
-| 19 | eigene Sitzung, falsches Passwort | 400 |
-| – | Integration (`client_credentials`) | 200 ohne Code |
-| – | Notschalter an / aus | Token ohne Code / 401 |
+| `tests/` | TOTP-Prüfung und API-Test |
+| `docs/screenshots/` | Bilder für diese Datei |
