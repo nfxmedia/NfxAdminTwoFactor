@@ -214,7 +214,7 @@ Codes und Passwörter stehen nie im Log, nur der Benutzername.
 
 ## Grenzen
 
-- **Prototyp:** Die Tests unten liefen über die API. Vor dem Einsatz auf Live das Codefeld im Browser auf einer Stage prüfen.
+- **Prototyp:** Getestet auf Testshops, noch nicht lange im Einsatz. Vor Live immer erst auf einer Stage mit einem eigenen Admin-Benutzer prüfen.
 - **Einrichtung nur per Konsole:** Es gibt keine Oberfläche im Backend für die App. Ein Benutzer kann seine App nicht selbst einrichten.
 - **Mail-Code wird neu erzeugt:** Jeder Login mit richtigem Passwort ohne Code erzeugt einen neuen Mail-Code und setzt die Fehlversuche zurück. Dafür braucht man aber das Passwort.
 - **App-Schlüssel im Klartext:** `totp_secret` liegt lesbar in der Datenbank, wie bei TOTP üblich. Wer die Datenbank lesen kann, kann App-Codes erzeugen.
@@ -235,7 +235,7 @@ Codes und Passwörter stehen nie im Log, nur der Benutzername.
 
 ## Getestet
 
-Über die API mit Shopware 6.6.10.5 und 6.7.2.2, alle Fälle gleich:
+Mit Shopware 6.6.10.5 und 6.7.2.2, alle Fälle gleich. Fälle 1–19 über die API, dazu das Codefeld im Browser.
 
 | # | Fall | Ergebnis |
 |---|---|---|
