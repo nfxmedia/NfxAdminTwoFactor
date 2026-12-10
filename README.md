@@ -1,20 +1,43 @@
 # NfxAdminTwoFactor
 
+![Version 0.4.0](https://img.shields.io/badge/Version-0.4.0-0870ff)
+![Shopware 6.6 und 6.7](https://img.shields.io/badge/Shopware-6.6%20%7C%206.7-189eff)
+![PHP 8.2 und 8.3](https://img.shields.io/badge/PHP-8.2%20%7C%208.3-777bb4)
+![65 von 65 Prüfungen je Version](https://img.shields.io/badge/Tests-65%20von%2065%20je%20Version-2ea44f)
+![Keine Abhängigkeiten](https://img.shields.io/badge/Abh%C3%A4ngigkeiten-keine-lightgrey)
+
 **Zweiter Faktor für die Shopware-Administration.** Nach dem richtigen Passwort verlangt der Shop einen 6-stelligen Code: aus einer Authenticator-App oder per Mail. Ein gestohlenes Passwort allein reicht dann nicht mehr für das Backend.
 
 ![Codefeld auf der Login-Seite](docs/screenshots/02-code-mail.png)
 
 | | |
 |---|---|
-| Version | 0.3.0 |
-| Shopware | 6.6 und 6.7, getestet mit 6.6.10.5, 6.6.10.32, 6.7.2.2 und 6.7.16.2 |
-| Abhängigkeiten | keine (TOTP ist im Plugin selbst gebaut) |
+| Version | 0.4.0 |
+| Shopware | 6.6 und 6.7, siehe [Kompatibilität](#kompatibilität) |
+| Abhängigkeiten | keine (TOTP und QR-Code sind im Plugin selbst gebaut) |
 | Administration-Build | nicht nötig |
-| Einrichtung | Installieren genügt. Ohne App kommt der Code per Mail. |
-| Status | Prototyp, 45 automatische Prüfungen je Shopware-Version |
+| Einrichtung | Installieren genügt. Ohne App kommt der Code per Mail. Die App richtet jeder Benutzer selbst im Profil ein, mit QR-Code. |
+| Status | Prototyp, 65 automatische Prüfungen je Shopware-Version |
+
+## Kompatibilität
+
+| Shopware | Stand | Getestet mit |
+|---|---|---|
+| 6.7 | unterstützt | 6.7.2.2 (PHP 8.3) und 6.7.16.2 (PHP 8.2) |
+| 6.6 | unterstützt | 6.6.10.5 (PHP 8.3) und 6.6.10.32 (PHP 8.2) |
+| 6.5 und älter | nicht unterstützt | – |
+
+- **Zwischenversionen:** Getestet sind je Hauptversion eine frühe und die neueste Version. Versionen dazwischen sollten laufen, sind aber nicht einzeln geprüft.
+- **Neue Shopware-Versionen:** `composer.json` erlaubt `~6.6.0 || ~6.7.0`. Shopware 6.8 lässt sich erst nach einer Freigabe installieren.
+- **PHP:** getestet mit 8.2 und 8.3.
+- **Datenbank:** getestet mit MySQL 8.0. Das Plugin nutzt nur einfache Tabellenbefehle.
+- **Betrieb:** nur selbst gehostete Shops. In der Shopware-Cloud (SaaS) lassen sich keine Plugins installieren.
+- **Authenticator-Apps:** Google Authenticator, Microsoft Authenticator, 1Password, Bitwarden und jede andere App nach RFC 6238.
+- **Andere Plugins:** Das Plugin braucht keinen Build der Administration und ändert keine Shopware-Tabelle.
 
 ## Inhalt
 
+- [Kompatibilität](#kompatibilität)
 - [Kurz erklärt](#kurz-erklärt)
 - [Warum dieses Plugin](#warum-dieses-plugin)
 - [So sieht es aus](#so-sieht-es-aus)
@@ -41,7 +64,7 @@
 ## Kurz erklärt
 
 1. **Installieren, fertig.** Ab dann braucht jeder Admin-Benutzer nach dem Passwort einen Code. Ohne weitere Einrichtung kommt der Code per Mail.
-2. **App ist sicherer als Mail.** Für jeden Benutzer lässt sich per Konsole eine Authenticator-App einrichten. Dann gilt nur noch die App.
+2. **App ist sicherer als Mail.** Jeder Benutzer richtet seine Authenticator-App selbst im Profil ein: QR-Code scannen, Code eingeben, fertig. Dann gilt nur noch die App.
 3. **Kein Weg vorbei.** Das Plugin sitzt an der Passwortprüfung von Shopware. Es greift bei jedem Passwort-Login, auch bei „Passwort bestätigen“ von außen.
 
 ## Warum dieses Plugin
@@ -64,7 +87,7 @@ Die Bilder stammen aus Shopware 6.7.16.2. In 6.6 sieht die Login-Seite anders au
 
 ![Codefeld, Code per Mail](docs/screenshots/02-code-mail.png)
 
-**3. Die Mail nennt den Shop, den Code und die IP-Adresse der Anmeldung.**
+**3. Die Mail nennt den Shop, den Code und die IP-Adresse der Anmeldung.** Das Bild zeigt die Mail mit Beispielwerten für Shop und IP.
 
 ![Mail mit Code](docs/screenshots/09-mail.png)
 
@@ -83,6 +106,18 @@ Die Bilder stammen aus Shopware 6.7.16.2. In 6.6 sieht die Login-Seite anders au
 **7. „Passwort bestätigen“ im Backend braucht keinen neuen Code.** Der Benutzer ist ja schon angemeldet.
 
 ![Passwort bestätigen](docs/screenshots/08-passwort-bestaetigen.png)
+
+**8. Die App richtet jeder Benutzer selbst ein: im Profil, unter dem Passwort.**
+
+![Profil ohne App](docs/screenshots/11-profil-mail.png)
+
+**9. QR-Code scannen, Code aus der App und Passwort eingeben.**
+
+![Einrichtung mit QR-Code](docs/screenshots/12-profil-qr.png)
+
+**10. Fertig. Ab der nächsten Anmeldung gilt der Code aus der App.**
+
+![App ist eingerichtet](docs/screenshots/13-profil-app.png)
 
 ## Ablauf
 
@@ -130,7 +165,7 @@ Ein falsches Passwort zählt hier nicht mit. Dafür ist weiter Shopware zuständ
 - Jeder Admin-Benutzer hat eine Mailadresse, die er auch liest. Ohne erreichbare Mailadresse und ohne App kann er sich nicht mehr anmelden.
 - Der Shop verschickt Mails (Mailer in den Systemeinstellungen). Kann der Shop die Mail nicht senden, lehnt er die Anmeldung ab. So kommt niemand ohne Code durch.
 - Die Uhr des Servers stimmt (NTP). App-Codes hängen an der Uhrzeit.
-- Serverzugang (SSH) für Installation, App-Einrichtung und Notschalter.
+- Serverzugang (SSH) für Installation und Notschalter. Die App-Einrichtung braucht keinen Serverzugang.
 
 ## Installation
 
@@ -163,30 +198,42 @@ Hinweis für macOS: `tar` legt `._*`-Dateien an, die die Migration brechen. Beim
 
 Passende Apps: Google Authenticator, Microsoft Authenticator, 1Password, Bitwarden und jede andere App nach RFC 6238.
 
-```bash
-bin/console nfx:2fa:totp <benutzername> --issuer "Mein Shop"
-```
+### Im Backend (der normale Weg)
 
-Ausgabe:
+Jeder Benutzer richtet seine eigene App ein. Serverzugang ist nicht nötig.
 
-```
-otpauth://totp/Mein%20Shop:admin?secret=FW6GE4EE7NTCXXT4WY6GL5CF5SQY2HCH&issuer=Mein%20Shop
-```
+1. Im Backend anmelden und das eigene Profil öffnen (Benutzermenü, dann „Dein Profil“).
+2. Unter dem Passwort steht die Karte **Zweiter Faktor für die Anmeldung**. Dort **App einrichten** wählen.
+3. Den QR-Code mit der App scannen. Ohne Kamera: den Schlüssel unter dem QR-Code von Hand in die App eingeben.
+4. Den 6-stelligen Code aus der App und das eigene Passwort eingeben, dann **App aktivieren**.
 
-- Diesen Link als QR-Code mit der App scannen. Auf dem Server geht das zum Beispiel mit `qrencode -t ansiutf8 'otpauth://…'`. Oder den Wert hinter `secret=` in der App von Hand eingeben.
-- Keinen QR-Dienst im Internet benutzen. Der Link ist der Schlüssel.
-- `--issuer` ist der Name, unter dem der Eintrag in der App steht. Standard: `Shopware`.
-- Den Link sicher an den Benutzer geben, nicht per Mail oder Chat. Wer den Link hat, kann Codes erzeugen.
-- Ab sofort bekommt dieser Benutzer keine Mail-Codes mehr, nur noch die App gilt.
-- Der Befehl ersetzt einen vorhandenen Schlüssel. Die alte App-Einrichtung gilt dann nicht mehr.
+![Einrichtung mit QR-Code](docs/screenshots/12-profil-qr.png)
 
-**App entfernen** (z. B. Handy verloren oder neues Handy):
+- Erst **App aktivieren** speichert den Schlüssel. Wer vorher abbricht, behält den Code per Mail.
+- Der Code beweist, dass die App richtig eingerichtet ist. So sperrt sich niemand durch einen Scanfehler aus.
+- Das Passwort ist Pflicht. Eine offene Sitzung an einem fremden Rechner reicht nicht, um den zweiten Faktor umzustellen.
+- Der QR-Code entsteht im Shop selbst. Der Schlüssel geht an keinen fremden Dienst.
+- Ab der nächsten Anmeldung bekommt der Benutzer keine Mail-Codes mehr, nur noch die App gilt.
+
+**App entfernen oder wechseln** (z. B. neues Handy): In derselben Karte das Passwort eingeben und **App entfernen** wählen. Danach kommt der Code wieder per Mail. Für das neue Handy die App neu einrichten.
+
+### Per Konsole (für den Betreiber)
+
+Für den Fall „Handy weg, Benutzer kommt nicht mehr ins Backend“:
 
 ```bash
 bin/console nfx:2fa:totp <benutzername> --remove
 ```
 
-Danach meldet sich der Benutzer wieder mit Code per Mail an. Für ein neues Handy die App danach neu einrichten.
+Danach meldet sich der Benutzer mit Code per Mail an und richtet die App im Profil neu ein.
+
+Der Befehl kann die App auch einrichten:
+
+```bash
+bin/console nfx:2fa:totp <benutzername> --issuer "Mein Shop"
+```
+
+Er gibt einen `otpauth://`-Link aus und speichert den Schlüssel sofort, ohne Probe-Code. Der Link ist der Schlüssel: nicht per Mail oder Chat weitergeben und in keinen QR-Dienst im Internet kopieren. Der Weg über das Profil ist sicherer.
 
 ## Notschalter
 
@@ -251,10 +298,16 @@ Ja. Es gibt keine Ausnahmen je Benutzer oder Rolle.
 Nein. Der Code kommt per Mail an die Adresse des Admin-Benutzers. Die App ist freiwillig, aber sicherer.
 
 **Kann ein Benutzer die App selbst einrichten?**
-Nein. Das geht bisher nur per Konsole auf dem Server.
+Ja. Im eigenen Profil, unter dem Passwort, mit QR-Code. Siehe [Authenticator-App einrichten](#authenticator-app-einrichten).
+
+**Kann ein Admin die App eines anderen Benutzers einrichten oder entfernen?**
+Im Backend nicht. Jeder ändert nur sich selbst und braucht dafür sein Passwort. Der Betreiber kann die App per Konsole entfernen.
 
 **Handy verloren. Was nun?**
-`bin/console nfx:2fa:totp <benutzername> --remove`. Dann kommt der Code wieder per Mail.
+Jemand mit Serverzugang führt `bin/console nfx:2fa:totp <benutzername> --remove` aus. Dann kommt der Code wieder per Mail.
+
+**Neues Handy, das alte ist noch da.**
+Im Profil die App entfernen und mit dem neuen Handy neu einrichten.
 
 **Die Mail kommt nicht an.**
 Spam-Ordner prüfen. Dann den Mailversand des Shops prüfen und ins Protokoll schauen (siehe [Fehlersuche](#fehlersuche)). Bis das läuft, hilft der [Notschalter](#notschalter).
@@ -298,6 +351,8 @@ Nein. Es arbeitet nur bei der Anmeldung im Backend.
 | Codefeld erscheint nicht, Login geht ohne Code | Notschalter gesetzt oder Plugin nicht aktiv | `.env.local` prüfen, `bin/console plugin:list` |
 | Codefeld erscheint nicht, Login scheitert mit allgemeinem Fehler | Alter Stand der Login-Seite im Cache | `bin/console cache:clear`, Browser neu laden |
 | App-Code immer falsch | Uhr von Server oder Handy geht falsch, oder Schlüssel wurde neu erzeugt | Uhrzeit prüfen, App neu einrichten |
+| Karte „Zweiter Faktor“ fehlt im Profil | Alter Stand der Administration im Cache | `bin/console cache:clear`, Browser neu laden |
+| „Der Code passt nicht“ bei der Einrichtung | Uhr von Server oder Handy geht falsch, oder der Code ist schon abgelaufen | Uhrzeit prüfen, den aktuellen Code nehmen |
 | „Zu viele falsche Codes“ | 5 Fehlversuche | 15 Minuten warten oder [Sperre aufheben](#sperre-aufheben) |
 | Migration bricht beim Installieren | `._*`-Dateien von macOS im Plugin-Ordner | Dateien löschen, neu installieren |
 
@@ -362,6 +417,21 @@ Die Kennung steht im Feld `detail` des Fehlers.
 | 401 | `nfx-otp-wrong-locked` | zu viele falsche Codes, 15 Minuten gesperrt |
 | 200 | – | angemeldet |
 
+### Einrichtung im Profil
+
+Vier Routen der Admin-API, alle nur für den angemeldeten Benutzer selbst. Integrationen bekommen 403.
+
+| Route | Zweck |
+|---|---|
+| `GET /api/_action/nfx-2fa/status` | Ist eine App eingerichtet? |
+| `POST /api/_action/nfx-2fa/setup` | Neuer Schlüssel und QR-Code als SVG. Gespeichert wird noch nichts. |
+| `POST /api/_action/nfx-2fa/confirm` | Speichert den Schlüssel. Braucht `secret`, einen passenden `code` und das `password`. |
+| `POST /api/_action/nfx-2fa/remove` | Entfernt die App. Braucht das `password`. |
+
+- Der Code der Einrichtung gilt nicht noch einmal für eine Anmeldung.
+- Den QR-Code baut `src/Auth/QrCode.php` selbst (ISO 18004, Byte-Modus, Fehlerkorrektur M, Größen 1 bis 10). Es gibt keine fremde Bibliothek und keinen fremden Dienst.
+- Die Karte im Profil ist eine Erweiterung der Komponente `sw-profile-index-general`. Sie liegt im selben Seiten-Template wie das Codefeld.
+
 ### Codefeld auf der Login-Seite
 
 Auf der Login-Seite lädt Shopware keine Plugin-Skripte. Das Plugin erweitert deshalb das Seiten-Template der Administration (`administration_login_scripts`) und überschreibt dort die Komponente `sw-login-login`.
@@ -392,8 +462,8 @@ Die Daten liegen bewusst nicht in Custom Fields. Custom Fields kann jeder Admin 
 
 Das Plugin schreibt ins normale Shopware-Log (`var/log/`), Zeilen beginnen mit `nfx 2FA:`.
 
-- Info: Anmeldung mit App-Code, Anmeldung mit Mail-Code, Mail-Code verschickt.
-- Warnung: falscher App-Code, falscher Mail-Code, Benutzer gesperrt, Anmeldung mit aktivem Notschalter.
+- Info: Anmeldung mit App-Code, Anmeldung mit Mail-Code, Mail-Code verschickt, App eingerichtet.
+- Warnung: falscher App-Code, falscher Mail-Code, Benutzer gesperrt, Anmeldung mit aktivem Notschalter, App entfernt, falsches Passwort bei der App-Einrichtung.
 - Fehler: Mail nicht verschickt, Benutzer ohne Mailadresse.
 
 Codes und Passwörter stehen nie im Log, nur der Benutzername.
@@ -431,7 +501,15 @@ Geprüft: der ganze Code, alle Anmeldewege von Shopware 6.6 und 6.7, dazu Tests 
 | 7 | niedrig | Nach einem falschen Code blieb die Login-Seite in neuen 6.7-Versionen im Ladezustand hängen. | behoben: Meldung im Formular |
 | 8 | Hinweis | Die Deinstallation ließ die Tabelle immer stehen. | Shopware-Standard: bleibt nur mit `--keep-user-data` |
 
-Ohne Fund geprüft: kein Weg an der Codepflicht vorbei über `user-verified`, fremde oder erfundene Tokens, Refresh-Token oder den Autorisierungs-Code-Weg von 6.7. Die Tabelle ist nicht über die API lesbar. Kein Code und kein Passwort im Log. Die Mail maskiert HTML.
+Ohne Fund geprüft: kein Weg an der Codepflicht vorbei über `user-verified`, fremde oder erfundene Tokens, Refresh-Token oder den Autorisierungs-Code-Weg von 6.7. Die Tabelle ist nicht über die API lesbar. Kein Code und kein Passwort im Log.
+
+### Nachtrag vom 10.12.2026
+
+| # | Schwere | Fund in 0.3.0 | Stand 0.4.0 |
+|---|---|---|---|
+| 9 | mittel | Shopware rendert Mailtexte als Twig-Vorlage. Vorname und Benutzername standen direkt im Text. Ein Benutzer konnte über seinen Vornamen Twig-Code in die Mail bringen. Das Audit vom 09.12. hatte nur die HTML-Maskierung geprüft und das übersehen. | behoben: Namen, Shop, Code und IP gehen als Daten in die Vorlage. Ein Test prüft das. |
+
+Neu in 0.4.0 und mitgeprüft: die Einrichtung im Profil. Jeder Benutzer ändert nur sich selbst. Einrichten und Entfernen verlangen das Passwort. Integrationen und Anfragen ohne Anmeldung haben keinen Zugriff.
 
 ### Grenzen, die bleiben
 
@@ -441,6 +519,7 @@ Ohne Fund geprüft: kein Weg an der Codepflicht vorbei über `user-verified`, fr
 - **Sperre als Störmittel:** Wer das Passwort kennt, kann den Benutzer immer wieder 15 Minuten aussperren. Er kommt damit nicht hinein, und die Sperre zeigt, dass das Passwort bekannt ist.
 - **Bestehende Sitzungen** bleiben nach der Installation gültig, bis sie ablaufen.
 - **Keine Ersatzcodes:** Bei verlorenem Handy hilft nur jemand mit Serverzugang.
+- **Benutzer ohne Passwort** (nur SSO): Die Einrichtung im Profil verlangt das Passwort und geht für sie nicht. Sie brauchen den Code aber auch nicht, siehe [Was nicht betroffen ist](#was-nicht-betroffen-ist).
 - **Abgeschalteter Mailversand** (Einstellung in Shopware) sieht für das Plugin wie ein erfolgreicher Versand aus.
 - **Prototyp:** Getestet auf Testshops, noch nicht lange im Einsatz. Vor Live immer erst auf einer Stage prüfen.
 
@@ -448,12 +527,13 @@ Eine Sicherheitslücke gefunden? Bitte direkt an nfx melden, nicht als öffentli
 
 ## Tests
 
-Zwei Prüfungen liegen im Ordner `tests/`:
+Drei Prüfungen liegen im Ordner `tests/`:
 
 | Datei | Prüft |
 |---|---|
 | `tests/totp-rfc6238.php` | die TOTP-Berechnung gegen die Testwerte aus RFC 6238 |
-| `tests/api-test.sh` | 45 Fälle über die API gegen einen laufenden Testshop |
+| `tests/qrcode.php` | den QR-Code gegen Prüfsummen von Codes, die ein unabhängiger Leser (OpenCV) richtig gelesen hat |
+| `tests/api-test.sh` | 65 Fälle über die API gegen einen laufenden Testshop |
 
 So läuft der Test gegen einen frischen Shop in Docker:
 
@@ -470,13 +550,21 @@ docker exec nfx2fa-test sh -c 'cd /var/www/html && bin/console plugin:refresh &&
 tests/api-test.sh nfx2fa-test 18672
 ```
 
-Das Skript nur gegen Testshops fahren. Es leert die Tabelle des Plugins und legt einen Benutzer an.
+Das Skript nur gegen Testshops fahren. Es leert die Tabelle des Plugins und legt einen Benutzer an. Die Codes liest es aus dem Test-Postfach des Docker-Images.
 
-### Ergebnis vom 09.12.2026
+### Ergebnis vom 10.12.2026
 
 | | 6.6.10.5 | 6.6.10.32 | 6.7.2.2 | 6.7.16.2 |
 |---|---|---|---|---|
-| API-Test, 45 Fälle | 45 ok | 45 ok | 45 ok | 45 ok |
+| API-Test, 65 Fälle | 65 ok | 65 ok | 65 ok | 65 ok |
+| Update von 0.3.0 auf 0.4.0 | ok | ok | ok | ok |
+| App im Profil einrichten, mit App anmelden, App entfernen (Browser) | ok | – | – | ok |
+| QR-Code aus dem Bildschirmfoto zurückgelesen | – | – | – | ok |
+
+Stand 09.12.2026 mit 0.3.0, seitdem im Browser nicht wiederholt:
+
+| | 6.6.10.5 | 6.6.10.32 | 6.7.2.2 | 6.7.16.2 |
+|---|---|---|---|---|
 | Login im Browser mit Mail-Code | ok | ok | ok | ok |
 | Login im Browser mit App-Code | ok | ok | ok | ok |
 | Falscher Code und Sperre im Browser | ok | ok | ok | ok |
@@ -484,7 +572,9 @@ Das Skript nur gegen Testshops fahren. Es leert die Tabelle des Plugins und legt
 | Update von 0.2.0 auf 0.3.0 | ok | ok | ok | ok |
 | Neuinstallation und Deinstallation | ok | – | – | ok |
 
-Die 45 Fälle im Überblick:
+Der QR-Code ist zusätzlich in allen Größen 1 bis 10 und mit allen acht Masken erzeugt und mit OpenCV zurückgelesen worden (28 Codes, 28 richtig).
+
+Die 65 Fälle im Überblick:
 
 | Bereich | Fälle |
 |---|---|
@@ -494,21 +584,31 @@ Die 45 Fälle im Überblick:
 | Mailversand kaputt | Anmeldung abgelehnt, kein Code gespeichert |
 | Authenticator-App | Einrichten per Befehl, Code nötig (keine Mail), falscher Code, richtiger Code, Code zweimal benutzt, älterer Code |
 | Passwort bestätigen | mit eigener Sitzung, mit Sitzung eines anderen Benutzers, mit erfundenem Token, ohne Token, eigene Sitzung mit falschem Passwort, eigene Sitzung bei normalem Login |
+| Einrichtung im Profil | Status, kein Zugriff ohne Anmeldung, kein Zugriff für Integrationen, Schlüssel und QR-Code, nichts gespeichert vor dem Aktivieren, falsches Passwort, falscher Code, zu kurzer Schlüssel, Aktivieren, Code der Einrichtung gilt nicht für die Anmeldung, anderer Benutzer sieht und ändert nur sich selbst, Entfernen |
+| Mailtext | Vorname mit Twig-Code bleibt wörtlich, HTML ist maskiert |
 | Rest | Integration ohne Code, Refresh-Token ohne Code, Notschalter an und aus, App entfernen, Tabelle nicht über die API lesbar |
 
 ## Was noch besser werden kann
 
-Nach Nutzen geordnet. Nichts davon ist in 0.3.0 enthalten.
+Nach Nutzen geordnet. Nichts davon ist in 0.4.0 enthalten.
 
-1. **Einrichtung im Backend:** Jeder Benutzer richtet seine App selbst ein, mit QR-Code im Profil. Heute braucht das jemanden mit Serverzugang.
-2. **Ersatzcodes:** Zehn Einmal-Codes für den Fall „Handy weg“.
-3. **App-Schlüssel verschlüsselt speichern:** Dann reicht ein Datenbank-Backup allein nicht mehr für App-Codes.
-4. **App zur Pflicht machen:** Je Benutzer oder Rolle festlegen, dass Mail nicht genügt.
-5. **Mail an den Benutzer bei Sperre:** „Jemand kennt dein Passwort.“
-6. **Englische Texte** für Codefeld und Mail.
-7. **Befehl zum Entsperren** statt SQL.
+1. **Ersatzcodes:** Zehn Einmal-Codes für den Fall „Handy weg“.
+2. **App-Schlüssel verschlüsselt speichern:** Dann reicht ein Datenbank-Backup allein nicht mehr für App-Codes.
+3. **App zur Pflicht machen:** Je Benutzer oder Rolle festlegen, dass Mail nicht genügt.
+4. **Mail an den Benutzer bei Sperre:** „Jemand kennt dein Passwort.“
+5. **Englische Texte** für Codefeld, Profilkarte und Mail.
+6. **Befehl zum Entsperren** statt SQL.
 
 ## Änderungen
+
+### 0.4.0 (10.12.2026)
+
+- Neu: Jeder Benutzer richtet seine Authenticator-App im Profil ein, mit QR-Code. Die Konsole ist dafür nicht mehr nötig.
+- Neu: App im Profil entfernen.
+- Die Mail mit dem Code ist gestaltet: Shopname, großer Code, Gültigkeit, IP und ein klarer Warnhinweis.
+- Sicherheit: Vorname und Benutzername gehen als Daten in die Mail-Vorlage. Vorher konnte ein Benutzer über seinen Vornamen Twig-Code in die Mail bringen.
+- Tests: 65 statt 45 Fälle, dazu eine Prüfung für den QR-Code.
+- Keine Änderung an der Datenbank. Eingerichtete Apps bleiben erhalten.
 
 ### 0.3.0 (09.12.2026)
 
@@ -533,10 +633,33 @@ Nach Nutzen geordnet. Nichts davon ist in 0.3.0 enthalten.
 | `src/NfxAdminTwoFactor.php` | Plugin-Klasse, räumt bei der Deinstallation auf |
 | `src/Auth/SecondFactorUserRepository.php` | Decorator auf den OAuth-`UserRepository`: prüft App- oder Mail-Code, zählt Fehlversuche, sperrt, verschickt die Mail |
 | `src/Auth/Totp.php` | TOTP nach RFC 6238 (SHA1, 30 Sekunden, 6 Stellen) ohne Fremdbibliothek |
-| `src/Command/TotpCommand.php` | Konsolenbefehl `nfx:2fa:totp` zum Einrichten und Entfernen der App |
+| `src/Auth/QrCode.php` | QR-Code als SVG ohne Fremdbibliothek |
+| `src/Controller/TwoFactorController.php` | Routen für die Einrichtung im Profil |
+| `src/Command/TotpCommand.php` | Konsolenbefehl `nfx:2fa:totp` für den Betreiber: App entfernen oder einrichten |
 | `src/Migration/Migration1763030000AdminTwoFactor.php` | legt die Tabelle `nfx_admin_two_factor` an |
 | `src/Migration/Migration1765300000LoginLock.php` | ergänzt Zähler und Sperre |
-| `src/Resources/config/services.xml` | registriert Decorator und Befehl |
-| `src/Resources/views/administration/index.html.twig` | Codefeld auf der Login-Seite |
-| `tests/` | TOTP-Prüfung und API-Test |
+| `src/Resources/config/services.xml` | registriert Decorator, Controller und Befehl |
+| `src/Resources/config/routes.xml` | lädt die Routen des Controllers |
+| `src/Resources/views/administration/index.html.twig` | Codefeld auf der Login-Seite und Karte im Profil |
+| `tests/` | TOTP-Prüfung, QR-Prüfung und API-Test |
 | `docs/screenshots/` | Bilder für diese Datei |
+
+---
+
+<p align="center">
+  <a href="#nfxadmintwofactor">Nach oben</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="#fragen-und-antworten">Fragen und Antworten</a> ·
+  <a href="#änderungen">Änderungen</a> ·
+  <a href="https://github.com/nfxmedia/NfxAdminTwoFactor/issues">Fehler melden</a>
+</p>
+
+<p align="center">
+  <b>Fehler gefunden oder eine Idee?</b> Ein <a href="https://github.com/nfxmedia/NfxAdminTwoFactor/issues">Issue</a> hilft. Sicherheitslücken bitte nicht öffentlich, sondern direkt an nfx melden.<br>
+  Hilft dir das Plugin? Dann freut uns ein Stern auf GitHub.
+</p>
+
+<p align="center">
+  Gebaut von <a href="https://github.com/nfxmedia">nfxmedia</a> · © 2026 nfxmedia · Lizenz laut <code>composer.json</code>: proprietär<br>
+  Shopware ist eine Marke der shopware AG. Dieses Plugin ist kein Produkt der shopware AG.
+</p>

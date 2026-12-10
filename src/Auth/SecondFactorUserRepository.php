@@ -25,6 +25,23 @@ class SecondFactorUserRepository implements UserRepositoryInterface
     private const MAX_FAILED = 5;
     private const LOCK_SECONDS = 900;
 
+    /** Nur Tabellen und Inline-Stile: Mailprogramme verstehen wenig CSS. Die Werte setzt Twig ein und maskiert sie dabei. */
+    private const MAIL_HTML = <<<'HTML'
+        <div style="margin:0;padding:32px 16px;background:#f2f5f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1a2a3a;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td align="center">
+        <table role="presentation" width="480" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:480px;background:#ffffff;border:1px solid #e0e6eb;border-radius:12px;text-align:left;">
+        <tr><td style="padding:28px 32px 0;font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#52667a;">{{ host }} · Administration</td></tr>
+        <tr><td style="padding:10px 32px 0;font-size:22px;line-height:1.3;font-weight:700;">Dein Anmeldecode</td></tr>
+        <tr><td style="padding:12px 32px 0;font-size:15px;line-height:1.5;">Hallo {{ name }}, mit diesem Code schließt du die Anmeldung im Shop-Backend ab.</td></tr>
+        <tr><td style="padding:24px 32px 12px;"><div style="padding:18px 0;border-radius:8px;background:#f2f5f8;text-align:center;font-family:Menlo,Consolas,'Courier New',monospace;font-size:34px;line-height:1;font-weight:700;letter-spacing:10px;text-indent:10px;">{{ code }}</div></td></tr>
+        <tr><td style="padding:0 32px;font-size:13px;line-height:1.5;color:#52667a;text-align:center;">Gültig für 10 Minuten · Anmeldung von IP {{ ip }}</td></tr>
+        <tr><td style="padding:24px 32px 28px;"><div style="padding:14px 16px;border-left:4px solid #e0a800;background:#fff8e1;font-size:14px;line-height:1.5;"><strong>Das warst nicht du?</strong> Dann kennt jemand dein Passwort. Ändere es sofort und sag uns Bescheid.</div></td></tr>
+        </table>
+        <div style="padding:16px 0 0;font-size:12px;color:#8a9aa8;">Automatische Mail vom zweiten Faktor der Shop-Administration.</div>
+        </td></tr></table>
+        </div>
+        HTML;
+
     /**
      * Shopware fragt den Benutzer je Anfrage teils zweimal ab (seit 6.7 im Passwort-Grant). Ein Code gilt aber nur
      * einmal, die zweite Abfrage derselben Anfrage darf ihn nicht noch einmal verlangen.
@@ -175,19 +192,17 @@ class SecondFactorUserRepository implements UserRepositoryInterface
         // Shopname aus APP_URL, nicht aus dem Host-Header der Anfrage: den könnte ein Angreifer frei wählen.
         $host = parse_url((string) $this->env('APP_URL'), \PHP_URL_HOST) ?: ($request?->getHost() ?? 'Shop');
         $ip = $request?->getClientIp() ?? 'unbekannt';
-        $text = sprintf(
-            "Hallo %s,\n\ndein Code für die Anmeldung im Shop-Backend von %s: %s\n\nEr gilt 10 Minuten. Anmeldung von IP %s.\nWenn du das nicht warst, ändere bitte sofort dein Passwort und sag uns Bescheid.",
-            $row['first_name'] ?: $username, $host, $code, $ip
-        );
         try {
+            // Shopware rendert Betreff und Text als Twig. Werte aus der Datenbank (Vorname, Benutzername) gehen deshalb
+            // als Daten hinein und nie in den Vorlagentext: sonst könnte ein Benutzer über seinen Namen Twig ausführen.
             $mail = $this->mailService->send([
                 'recipients' => [$row['email'] => $username],
                 'senderName' => $host,
                 'salesChannelId' => null,
-                'subject' => sprintf('Anmeldecode %s für %s', $code, $host),
-                'contentPlain' => $text,
-                'contentHtml' => nl2br(htmlspecialchars($text)),
-            ], Context::createDefaultContext());
+                'subject' => 'Anmeldecode {{ code }} für {{ host }}',
+                'contentPlain' => "Hallo {{ name }},\n\ndein Code für die Anmeldung im Shop-Backend von {{ host }}: {{ code }}\n\nEr gilt 10 Minuten. Anmeldung von IP {{ ip }}.\nWenn du das nicht warst, ändere bitte sofort dein Passwort und sag uns Bescheid.",
+                'contentHtml' => self::MAIL_HTML,
+            ], Context::createDefaultContext(), ['name' => $row['first_name'] ?: $username, 'host' => $host, 'code' => $code, 'ip' => $ip]);
             // Shopware fängt Versandfehler selbst ab und liefert dann null statt einer Exception.
             if ($mail === null) {
                 throw new \RuntimeException('Shopware hat die Mail nicht verschickt (Details im Shopware-Log)');

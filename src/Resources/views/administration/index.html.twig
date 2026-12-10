@@ -1,6 +1,6 @@
 {% sw_extends '@Administration/administration/index.html.twig' %}
 
-{# Codefeld auf der Login-Seite. Plugins laden dort sonst nicht, deshalb direkt im Seiten-Template.
+{# Codefeld auf der Login-Seite und App-Einrichtung im Benutzerprofil. Plugins laden auf der Login-Seite sonst nicht, deshalb direkt im Seiten-Template.
    6.7: über window._swLoginOverrides, 6.6: direkt nach app.js. Kein Build nötig. #}
 {% block administration_login_scripts %}
     {{ parent() }}
@@ -20,6 +20,50 @@
                     :style="{ width: '100%', padding: '12px', border: 0, borderRadius: '4px', background: '#0870ff', color: '#fff', fontSize: '14px', fontWeight: 600, cursor: nfxOtp.length === 6 ? 'pointer' : 'default', opacity: nfxOtp.length === 6 ? 1 : 0.5 }">Anmelden</button>
             <p style="margin-top: 12px; text-align: center;"><a href="#" @click.prevent="nfxError = ''; nfxReset()">Zurück zur Anmeldung</a></p>
         </form>
+        {% endblock %}
+    </script>
+    <script type="text/x-template" id="nfx-2fa-profile-template">
+        {% block sw_profile_index_general_password %}
+        {% parent %}
+        <div class="nfx-2fa-card" :style="{ maxWidth: nfx2fa.width }" style="box-sizing: border-box; width: 100%; margin: 0 auto 40px; padding: 24px 30px; border: 1px solid #d1d9e0; border-radius: 8px; background: #fff; color: #1a2a3a; font-size: 14px; line-height: 1.5;">
+            <h3 style="margin: 0 0 4px; font-size: 16px; font-weight: 600;">Zweiter Faktor für die Anmeldung</h3>
+            <p v-if="nfx2fa.msg" role="status" style="margin: 12px 0; padding: 10px 14px; border-radius: 4px; background: #e3f6ec; color: #0b6b3a;">{{ nfx2fa.msg }}</p>
+            <p v-if="nfx2fa.error" role="alert" style="margin: 12px 0; padding: 10px 14px; border-radius: 4px; background: #fbe5ea; color: #c0102c;">{{ nfx2fa.error }}</p>
+
+            <div v-if="nfx2fa.app">
+                <p style="margin: 8px 0 16px;"><strong>Authenticator-App ist eingerichtet.</strong> Der Code für die Anmeldung kommt aus deiner App.</p>
+                <form @submit.prevent="nfx2faSend('remove')" style="display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end;">
+                    <label style="flex: 1 1 220px;">Dein Passwort
+                        <input v-model="nfx2fa.password" class="nfx-2fa-password" type="password" autocomplete="current-password" style="display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 10px; border: 1px solid #d1d9e0; border-radius: 4px; font-size: 14px;">
+                    </label>
+                    <button type="submit" class="nfx-2fa-remove" :disabled="!nfx2fa.password || nfx2fa.busy" style="padding: 11px 18px; border: 1px solid #c0102c; border-radius: 4px; background: #fff; color: #c0102c; font-size: 14px; font-weight: 600; cursor: pointer;">App entfernen</button>
+                </form>
+                <p style="margin: 8px 0 0; color: #52667a;">Danach kommt der Code wieder per Mail.</p>
+            </div>
+
+            <div v-else-if="!nfx2fa.secret">
+                <p style="margin: 8px 0 16px;">Der Code kommt zurzeit <strong>per Mail</strong>. Eine Authenticator-App ist sicherer und schneller.</p>
+                <button type="button" class="nfx-2fa-start" :disabled="nfx2fa.busy" @click="nfx2faSend('setup')" style="padding: 11px 18px; border: 0; border-radius: 4px; background: #0870ff; color: #fff; font-size: 14px; font-weight: 600; cursor: pointer;">App einrichten</button>
+            </div>
+
+            <form v-else @submit.prevent="nfx2faSend('confirm')" style="display: flex; gap: 24px; flex-wrap: wrap; margin-top: 12px;">
+                <div style="flex: 0 0 200px;">
+                    <div v-if="nfx2fa.qr" class="nfx-2fa-qr" v-html="nfx2fa.qr" style="width: 200px; height: 200px; border: 1px solid #d1d9e0; border-radius: 4px; overflow: hidden;"></div>
+                </div>
+                <div style="flex: 1 1 280px;">
+                    <p style="margin: 0 0 8px;"><strong>1.</strong> Scanne den QR-Code mit deiner Authenticator-App (Google Authenticator, Microsoft Authenticator, 1Password, Bitwarden).</p>
+                    <p style="margin: 0 0 12px; color: #52667a;">Ohne Kamera: Schlüssel von Hand eingeben<br><code class="nfx-2fa-secret" style="word-break: break-all; color: #1a2a3a;">{{ nfx2fa.secret }}</code></p>
+                    <label style="display: block; margin-bottom: 12px;"><strong>2.</strong> Code aus der App
+                        <input v-model="nfx2fa.code" class="nfx-2fa-code" autocomplete="one-time-code" inputmode="numeric" maxlength="6" placeholder="123456" style="display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 10px; border: 1px solid #d1d9e0; border-radius: 4px; font-size: 18px; letter-spacing: 4px;">
+                    </label>
+                    <label style="display: block; margin-bottom: 16px;"><strong>3.</strong> Dein Passwort
+                        <input v-model="nfx2fa.password" class="nfx-2fa-password" type="password" autocomplete="current-password" style="display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 10px; border: 1px solid #d1d9e0; border-radius: 4px; font-size: 14px;">
+                    </label>
+                    <button type="submit" class="nfx-2fa-confirm" :disabled="nfx2fa.code.length !== 6 || !nfx2fa.password || nfx2fa.busy" style="padding: 11px 18px; border: 0; border-radius: 4px; background: #0870ff; color: #fff; font-size: 14px; font-weight: 600; cursor: pointer;">App aktivieren</button>
+                    <a href="#" @click.prevent="nfx2fa.secret = ''; nfx2fa.error = ''" style="margin-left: 16px;">Abbrechen</a>
+                </div>
+            </form>
+        </div>
         {% endblock %}
     </script>
 {% endverbatim %}
@@ -84,6 +128,46 @@
                             this.nfxOtp = '';
                             this.nfxPassword = '';
                             otp = '';
+                        }
+                    }
+                });
+                // App-Einrichtung mit QR-Code im Benutzerprofil (Profil > Allgemein, unter dem Passwort).
+                Shopware.Component.override('sw-profile-index-general', {
+                    template: document.getElementById('nfx-2fa-profile-template').innerHTML,
+                    data: function () {
+                        // Kartenbreite wie die Karten von Shopware: 6.6 hat 800px, 6.7 hat 960px.
+                        var v66 = /^6\.6\./.test(String(((Shopware.Context.app || {}).config || {}).version));
+                        return { nfx2fa: { width: v66 ? '800px' : '960px', app: false, secret: '', qr: '', code: '', password: '', msg: '', error: '', busy: false } };
+                    },
+                    created: function () { this.nfx2faSend('status'); },
+                    methods: {
+                        nfx2faSend: function (action) {
+                            var s = this.nfx2fa;
+                            s.busy = true;
+                            s.error = '';
+                            if (action !== 'status') { s.msg = ''; }
+                            return Shopware.Application.getContainer('init').httpClient.request({
+                                method: action === 'status' ? 'get' : 'post',
+                                url: '/_action/nfx-2fa/' + action,
+                                data: { secret: s.secret, code: s.code, password: s.password },
+                                headers: { Authorization: 'Bearer ' + Shopware.Service('loginService').getToken() }
+                            }).then(function (r) {
+                                if (action === 'setup') {
+                                    s.secret = r.data.secret;
+                                    s.qr = r.data.qr || '';
+                                    s.code = '';
+                                    return;
+                                }
+                                s.app = r.data.app;
+                                s.secret = s.qr = s.code = s.password = '';
+                                if (action === 'confirm') { s.msg = 'Die App ist eingerichtet. Ab der nächsten Anmeldung gilt der Code aus der App.'; }
+                                if (action === 'remove') { s.msg = 'Die App ist entfernt. Der Code kommt wieder per Mail.'; }
+                            }).catch(function (e) {
+                                var kind = e && e.response && e.response.data && e.response.data.error;
+                                s.error = kind === 'password' ? 'Das Passwort ist falsch.'
+                                    : kind === 'code' ? 'Der Code passt nicht. Prüfe, ob die Uhrzeit auf dem Handy stimmt, und nimm den aktuellen Code.'
+                                    : 'Das hat nicht geklappt. Bitte Seite neu laden und noch einmal versuchen.';
+                            }).finally(function () { s.busy = false; });
                         }
                     }
                 });

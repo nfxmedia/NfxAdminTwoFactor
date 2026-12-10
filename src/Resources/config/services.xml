@@ -12,6 +12,10 @@
             <argument type="service" id="Shopware\Core\Framework\Api\OAuth\SymfonyBearerTokenValidator"/>
             <argument type="service" id="logger"/>
         </service>
+        <service id="Nfx\AdminTwoFactor\Controller\TwoFactorController" public="true">
+            <argument type="service" id="Doctrine\DBAL\Connection"/>
+            <argument type="service" id="logger"/>
+        </service>
         <service id="Nfx\AdminTwoFactor\Command\TotpCommand">
             <argument type="service" id="Doctrine\DBAL\Connection"/>
             <tag name="console.command"/>

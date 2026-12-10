@@ -12,8 +12,8 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * Prototyp: App einrichten per Konsole. Gibt den otpauth-Link aus (als QR-Code scannen).
- * --remove schaltet den Benutzer zurück auf Code per Mail.
+ * Weg für den Betreiber, z. B. bei verlorenem Handy: --remove schaltet den Benutzer zurück auf Code per Mail.
+ * Ohne --remove richtet der Befehl die App ein und gibt den otpauth-Link aus. Benutzer nehmen dafür ihr Profil.
  */
 #[AsCommand(name: 'nfx:2fa:totp', description: 'Authenticator-App für einen Admin-Benutzer einrichten oder entfernen')]
 class TotpCommand extends Command

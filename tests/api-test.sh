@@ -27,7 +27,7 @@ reset() { sql "DELETE FROM nfx_admin_two_factor"; }
 unlock() { sql "UPDATE nfx_admin_two_factor SET locked_until = NULL, failed_attempts = 0, totp_last_step = NULL"; }
 
 echo "== $(con --version | head -1) =="
-docker exec "$C" php -d zend.assertions=1 -d assert.exception=1 "$PLUGIN/tests/totp-rfc6238.php" || FAIL=$((FAIL+1))
+for t in totp-rfc6238 qrcode; do docker exec "$C" php -d zend.assertions=1 -d assert.exception=1 "$PLUGIN/tests/$t.php" || FAIL=$((FAIL+1)); done
 con "user:create zwei --admin --email=zwei@example.com --firstName=Zwei --lastName=Test -p zweizwei99" >/dev/null 2>&1
 reset
 
@@ -115,6 +115,43 @@ check "Notschalter aus: Code wieder nötig" "401 nfx-otp-totp" "$(res admin shop
 con "nfx:2fa:totp admin --remove" >/dev/null
 check "App entfernt: wieder Code per Mail" "401 nfx-otp-mail" "$(res admin shopware write)"
 check "Tabelle nicht über die API lesbar" "404" "$(curl -s -o /dev/null -w '%{http_code}' "$B/api/nfx-admin-two-factor" -H "Authorization: Bearer $T")"
+reset
+
+echo "-- App-Einrichtung im Profil, Mailtext"
+api() { # methode aktion [json] [token] -> "<status> <body>"
+  local r; r=$(curl -s -m 30 -w '\n%{http_code}' -X "$1" "$B/api/_action/nfx-2fa/$2" -H "Authorization: Bearer ${4:-$T}" -H 'Content-Type: application/json' ${3:+-d "$3"})
+  echo "${r##*$'\n'} $(sed '$d' <<<"$r" | head -c 400)"
+}
+reset; sql "UPDATE user SET first_name = '{{ 7*7 }}<b>' WHERE username = 'admin'"
+res admin shopware write >/dev/null
+id=$(docker exec "$C" curl -s localhost:1080/messages | grep -oE '"id":[0-9]+' | tail -1 | cut -d: -f2)
+check "Vorname mit Twig-Code bleibt im Mailtext wörtlich" "ja" "$(docker exec "$C" curl -s "localhost:1080/messages/$id.plain" | grep -qF 'Hallo {{ 7*7 }}<b>,' && echo ja || echo nein)"
+check "  und ist in der HTML-Mail maskiert" "ja" "$(docker exec "$C" curl -s "localhost:1080/messages/$id.html" | grep -qF 'Hallo {{ 7*7 }}&lt;b&gt;,' && echo ja || echo nein)"
+sql "UPDATE user SET first_name = 'Admin' WHERE username = 'admin'"
+T=$(token admin shopware write "$(mailcode)")
+check "Status ohne App" '200 {"app":false}' "$(api GET status)"
+check "ohne Anmeldung kein Zugriff" "401" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$B/api/_action/nfx-2fa/setup")"
+IT=$(curl -s -X POST "$B/api/oauth/token" -H 'Content-Type: application/json' -d '{"grant_type":"client_credentials","client_id":"'"$AK"'","client_secret":"'"$SK"'"}' | grep -oE '"access_token":"[^"]+"' | cut -d'"' -f4)
+check "Integration hat keinen Zugriff" "403" "$(api GET status '' "$IT" | cut -c1-3)"
+r=$(api POST setup); SECRET=$(grep -oE '"secret":"[A-Z2-7]{32}"' <<<"$r" | cut -d'"' -f4)
+check "Einrichtung liefert Schlüssel und QR-Code" "ja" "$([ -n "$SECRET" ] && grep -q 'svg xmlns' <<<"$r" && echo ja || echo nein)"
+check "  gespeichert ist noch nichts" '200 {"app":false}' "$(api GET status)"
+c=$(totp)
+check "Aktivieren mit falschem Passwort" '400 {"error":"password"}' "$(api POST confirm '{"secret":"'"$SECRET"'","code":"'"$c"'","password":"falsch"}')"
+check "Aktivieren mit falschem Code" '400 {"error":"code"}' "$(api POST confirm '{"secret":"'"$SECRET"'","code":"'"$(wrong "$c")"'","password":"shopware"}')"
+check "Aktivieren mit zu kurzem Schlüssel" '400 {"error":"code"}' "$(api POST confirm '{"secret":"AAAAAAAA","code":"'"$c"'","password":"shopware"}')"
+c=$(totp)
+check "Aktivieren mit Code und Passwort" '200 {"app":true}' "$(api POST confirm '{"secret":"'"$SECRET"'","code":"'"$c"'","password":"shopware"}')"
+check "  Anmeldung verlangt jetzt den App-Code" "401 nfx-otp-totp" "$(res admin shopware write)"
+check "  der Code der Einrichtung meldet nicht mehr an" "401 nfx-otp-wrong-totp" "$(res admin shopware write "$c")"
+check "  der nächste App-Code meldet an" "200" "$(res admin shopware write "$(totp 1)")"
+res zwei zweizwei99 write >/dev/null; T2=$(token zwei zweizwei99 write "$(mailcode)")
+check "anderer Benutzer sieht nur seinen eigenen Stand" '200 {"app":false}' "$(api GET status '' "$T2")"
+check "anderer Benutzer kann die App nicht entfernen" '400 {"error":"password"}' "$(api POST remove '{"password":"shopware"}' "$T2")"
+check "  App des ersten Benutzers ist noch da" '200 {"app":true}' "$(api GET status)"
+check "Entfernen mit falschem Passwort" '400 {"error":"password"}' "$(api POST remove '{"password":"falsch"}')"
+check "Entfernen mit Passwort" '200 {"app":false}' "$(api POST remove '{"password":"shopware"}')"
+check "  wieder Code per Mail" "401 nfx-otp-mail" "$(res admin shopware write)"
 reset
 
 echo "== $N Prüfungen, $FAIL Fehler =="

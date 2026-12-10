@@ -8,8 +8,8 @@ use Shopware\Core\Framework\Plugin\Context\UninstallContext;
 
 /**
  * Zweiter Faktor für die Shopware-Administration (Prototyp, nfx 13.11.2026).
- * Nach korrektem Passwort verlangt der Shop einen Code: aus der Authenticator-App (wenn per
- * `bin/console nfx:2fa:totp <user>` eingerichtet), sonst per Mail an die Adresse des Benutzers.
+ * Nach korrektem Passwort verlangt der Shop einen Code: aus der Authenticator-App (wenn der Benutzer sie
+ * im Profil eingerichtet hat), sonst per Mail an die Adresse des Benutzers.
  * Integrationen (client_credentials) und Refresh-Tokens sind nicht betroffen.
  * Notschalter (nur mit Serverzugang): NFX_2FA_DISABLED=1 in der .env des Shops.
  */
