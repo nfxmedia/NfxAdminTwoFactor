@@ -3,6 +3,7 @@
 namespace Nfx\AdminTwoFactor\Controller;
 
 use Doctrine\DBAL\Connection;
+use Nfx\AdminTwoFactor\Auth\AttemptLimiter;
 use Nfx\AdminTwoFactor\Auth\QrCode;
 use Nfx\AdminTwoFactor\Auth\Totp;
 use Psr\Log\LoggerInterface;
@@ -16,6 +17,8 @@ use Symfony\Component\Routing\Attribute\Route;
 /**
  * App-Einrichtung im Benutzerprofil. Jeder Benutzer ändert nur sich selbst; Integrationen haben keinen Zugriff.
  * Einrichten und Entfernen verlangen das Passwort: eine gekaperte Sitzung allein darf den zweiten Faktor nicht umstellen.
+ * Falsche Passwörter zählen wie falsche Codes (gemeinsamer Zähler, Sperre): sonst ließe sich hier mit einer gekaperten
+ * Sitzung das Passwort unbegrenzt raten, an der Bremse der Anmeldeseite vorbei.
  */
 #[Route(defaults: ['_routeScope' => ['api']])]
 class TwoFactorController
@@ -23,6 +26,7 @@ class TwoFactorController
     public function __construct(
         private readonly Connection $connection,
         private readonly LoggerInterface $logger,
+        private readonly AttemptLimiter $limiter,
     ) {
     }
 
@@ -105,10 +109,20 @@ class TwoFactorController
 
     private function passwordError(Request $request, array $user): ?JsonResponse
     {
+        if (!$this->limiter->reserve($user['id'])) {
+            return new JsonResponse(['error' => 'locked'], 429);
+        }
         if (password_verify((string) $request->request->get('password', ''), (string) $user['password'])) {
+            $this->limiter->refund($user['id']);
+
             return null;
         }
-        $this->logger->warning('nfx 2FA: falsches Passwort bei der App-Einrichtung', ['user' => $user['username']]);
+        $this->logger->warning('nfx 2FA: falsches Passwort in der Profilkarte', ['user' => $user['username']]);
+        if ($this->limiter->lockedAfterFailure($user['id'])) {
+            $this->logger->warning('nfx 2FA: zu viele Fehlversuche, Benutzer vorübergehend gesperrt', ['user' => $user['username']]);
+
+            return new JsonResponse(['error' => 'locked'], 429);
+        }
 
         return new JsonResponse(['error' => 'password'], 400);
     }

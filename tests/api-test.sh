@@ -44,6 +44,8 @@ check "falscher Mail-Code" "401 nfx-otp-wrong-mail" "$(res admin shopware write 
 check "falsches Passwort mit richtigem Code" "400" "$(res admin falsch write "$code")"
 check "user-verified ohne Code" "401 nfx-otp-mail" "$(res admin shopware user-verified)"
 check "richtiger Mail-Code" "200" "$(res admin shopware write "$code")"
+check "  Code nicht im Ereignisprotokoll (log_entry)" "0" "$(sql "SELECT COUNT(*) FROM log_entry WHERE context LIKE '%\"code\": \"$code\"%' OR context LIKE '%Anmeldecode $code%'")"
+check "  Code nicht in var/log" "0" "$(docker exec "$C" sh -c "cat /var/www/html/var/log/*.log 2>/dev/null | grep -c -e 'Anmeldecode $code' -e '\"code\":\"$code\"'")"
 check "derselbe Mail-Code noch einmal" "401 nfx-otp-wrong-mail-expired" "$(res admin shopware write "$code")"
 
 reset; res admin shopware write >/dev/null; code=$(mailcode)
@@ -74,6 +76,11 @@ check "Mailversand kaputt" "401 nfx-otp-wrong-mail-failed" "$(res admin shopware
 check "  kein Code gespeichert" "NULL" "$(sql "SELECT IFNULL(mail_code_hash,'NULL') FROM nfx_admin_two_factor")"
 docker exec -u root -d "$C" mailcatcher --ip=0.0.0.0; sleep 2
 
+reset; con "system:config:set core.mailerSettings.disableDelivery true" >/dev/null 2>&1; m=$(mailcount)
+check "Mailversand in Shopware abgeschaltet" "401 nfx-otp-wrong-mail-disabled" "$(res admin shopware write)"
+check "  keine Mail" "$m" "$(mailcount)"
+con "system:config:set core.mailerSettings.disableDelivery false" >/dev/null 2>&1
+
 echo "-- Authenticator-App"
 reset
 SECRET=$(con "nfx:2fa:totp admin --issuer Testshop" | grep -oE 'secret=[A-Z2-7]+' | cut -d= -f2)
@@ -101,6 +108,8 @@ check "12 falsche Codes gleichzeitig: höchstens 5 werden geprüft" "ja" "$([ "$
 check "  danach gesperrt, auch mit richtigem Code" "401 nfx-otp-wrong-locked" "$(res admin shopware write "$(totp)")"
 unlock
 check "nach der Sperre: richtiger App-Code" "200" "$(res admin shopware write "$(totp)")"
+sql "UPDATE nfx_admin_two_factor SET failed_attempts = 5, locked_until = NULL"
+check "Zähler 5 ohne Sperrzeit (abgebrochene Anfrage): richtiger Code" "200" "$(res admin shopware write "$(totp 1)")"
 
 echo "-- Integration, Notschalter, App entfernen"
 AK=SWIA$(LC_ALL=C tr -dc 'A-Z0-9' </dev/urandom | head -c 22); SK=$(LC_ALL=C tr -dc 'a-zA-Z0-9' </dev/urandom | head -c 50)
@@ -152,6 +161,11 @@ check "  App des ersten Benutzers ist noch da" '200 {"app":true}' "$(api GET sta
 check "Entfernen mit falschem Passwort" '400 {"error":"password"}' "$(api POST remove '{"password":"falsch"}')"
 check "Entfernen mit Passwort" '200 {"app":false}' "$(api POST remove '{"password":"shopware"}')"
 check "  wieder Code per Mail" "401 nfx-otp-mail" "$(res admin shopware write)"
+api POST confirm '{"secret":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","code":"000000","password":"shopware"}' >/dev/null
+check "richtiges Passwort in der Profilkarte zählt nicht als Fehlversuch" "0" "$(sql "SELECT t.failed_attempts FROM nfx_admin_two_factor t JOIN user u ON u.id = t.user_id WHERE u.username = 'admin'")"
+for i in 1 2 3 4; do api POST remove '{"password":"falsch"}' >/dev/null; done
+check "5. falsches Passwort in der Profilkarte sperrt" '429 {"error":"locked"}' "$(api POST remove '{"password":"falsch"}')"
+check "  auch die Anmeldung ist gesperrt" "401 nfx-otp-wrong-locked" "$(res admin shopware write)"
 reset
 
 echo "== $N Prüfungen, $FAIL Fehler =="

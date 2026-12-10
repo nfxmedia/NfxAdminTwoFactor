@@ -8,10 +8,13 @@ use League\OAuth2\Server\Entities\UserEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Repositories\UserRepositoryInterface;
 use Psr\Log\LoggerInterface;
-use Shopware\Core\Content\Mail\Service\AbstractMailService;
 use Shopware\Core\Framework\Api\OAuth\SymfonyBearerTokenValidator;
-use Shopware\Core\Framework\Context;
+use Shopware\Core\System\SystemConfig\SystemConfigService;
+use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\Mailer\MailerInterface;
+use Symfony\Component\Mime\Address;
+use Symfony\Component\Mime\Email;
 
 /**
  * Sitzt hinter der normalen Passwortprüfung und greift bei JEDEM Passwort-Login (auch scope=user-verified).
@@ -22,19 +25,20 @@ class SecondFactorUserRepository implements UserRepositoryInterface
 {
     private const MAIL_TTL = 600;
     private const MAIL_RESEND_AFTER = 60;
-    private const MAX_FAILED = 5;
-    private const LOCK_SECONDS = 900;
 
-    /** Nur Tabellen und Inline-Stile: Mailprogramme verstehen wenig CSS. Die Werte setzt Twig ein und maskiert sie dabei. */
+    private const MAIL_SUBJECT = 'Anmeldecode {code} für {host}';
+    private const MAIL_TEXT = "Hallo {name},\n\ndein Code für die Anmeldung im Shop-Backend von {host}: {code}\n\nEr gilt 10 Minuten. Anmeldung von IP {ip}.\nWenn du das nicht warst, ändere bitte sofort dein Passwort und sag uns Bescheid.";
+
+    /** Nur Tabellen und Inline-Stile: Mailprogramme verstehen wenig CSS. Die Platzhalter ersetzt sendMailCode() maskiert. */
     private const MAIL_HTML = <<<'HTML'
         <div style="margin:0;padding:32px 16px;background:#f2f5f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1a2a3a;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td align="center">
         <table role="presentation" width="480" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:480px;background:#ffffff;border:1px solid #e0e6eb;border-radius:12px;text-align:left;">
-        <tr><td style="padding:28px 32px 0;font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#52667a;">{{ host }} · Administration</td></tr>
+        <tr><td style="padding:28px 32px 0;font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#52667a;">{host} · Administration</td></tr>
         <tr><td style="padding:10px 32px 0;font-size:22px;line-height:1.3;font-weight:700;">Dein Anmeldecode</td></tr>
-        <tr><td style="padding:12px 32px 0;font-size:15px;line-height:1.5;">Hallo {{ name }}, mit diesem Code schließt du die Anmeldung im Shop-Backend ab.</td></tr>
-        <tr><td style="padding:24px 32px 12px;"><div style="padding:18px 0;border-radius:8px;background:#f2f5f8;text-align:center;font-family:Menlo,Consolas,'Courier New',monospace;font-size:34px;line-height:1;font-weight:700;letter-spacing:10px;text-indent:10px;">{{ code }}</div></td></tr>
-        <tr><td style="padding:0 32px;font-size:13px;line-height:1.5;color:#52667a;text-align:center;">Gültig für 10 Minuten · Anmeldung von IP {{ ip }}</td></tr>
+        <tr><td style="padding:12px 32px 0;font-size:15px;line-height:1.5;">Hallo {name}, mit diesem Code schließt du die Anmeldung im Shop-Backend ab.</td></tr>
+        <tr><td style="padding:24px 32px 12px;"><div style="padding:18px 0;border-radius:8px;background:#f2f5f8;text-align:center;font-family:Menlo,Consolas,'Courier New',monospace;font-size:34px;line-height:1;font-weight:700;letter-spacing:10px;text-indent:10px;">{code}</div></td></tr>
+        <tr><td style="padding:0 32px;font-size:13px;line-height:1.5;color:#52667a;text-align:center;">Gültig für 10 Minuten · Anmeldung von IP {ip}</td></tr>
         <tr><td style="padding:24px 32px 28px;"><div style="padding:14px 16px;border-left:4px solid #e0a800;background:#fff8e1;font-size:14px;line-height:1.5;"><strong>Das warst nicht du?</strong> Dann kennt jemand dein Passwort. Ändere es sofort und sag uns Bescheid.</div></td></tr>
         </table>
         <div style="padding:16px 0 0;font-size:12px;color:#8a9aa8;">Automatische Mail vom zweiten Faktor der Shop-Administration.</div>
@@ -54,9 +58,12 @@ class SecondFactorUserRepository implements UserRepositoryInterface
         private readonly UserRepositoryInterface $inner,
         private readonly RequestStack $requestStack,
         private readonly Connection $connection,
-        private readonly AbstractMailService $mailService,
+        private readonly MailerInterface $mailer,
+        private readonly SystemConfigService $config,
+        private readonly ParameterBagInterface $parameters,
         private readonly SymfonyBearerTokenValidator $bearerValidator,
         private readonly LoggerInterface $logger,
+        private readonly AttemptLimiter $limiter,
     ) {
         $this->passed = new \WeakMap();
     }
@@ -106,16 +113,18 @@ class SecondFactorUserRepository implements UserRepositoryInterface
         if ($code === '') {
             throw $this->needCode('totp');
         }
-        $this->reserveAttempt($userId);
+        if (!$this->limiter->reserve((string) hex2bin($userId))) {
+            throw $this->wrongCode('locked');
+        }
         $step = Totp::match((string) $row['totp_secret'], $code, time());
         // Ein Code gilt nur einmal (kein Wiederverwenden eines mitgelesenen Codes). Die Bedingung steht im UPDATE,
         // damit auch zwei gleichzeitige Anfragen mit demselben Code nicht beide durchkommen.
         if ($step === null || $this->connection->executeStatement(
-            'UPDATE nfx_admin_two_factor SET totp_last_step = :s, failed_attempts = 0 WHERE user_id = :id AND (totp_last_step IS NULL OR totp_last_step < :s)',
+            'UPDATE nfx_admin_two_factor SET totp_last_step = :s, failed_attempts = 0, locked_until = NULL WHERE user_id = :id AND (totp_last_step IS NULL OR totp_last_step < :s)',
             ['s' => $step, 'id' => hex2bin($userId)]
         ) === 0) {
             $this->logger->warning('nfx 2FA: falscher App-Code', ['user' => $username]);
-            throw $this->wrongCode($this->lockIfExhausted($userId, $username) ? 'locked' : 'totp');
+            throw $this->wrongCode($this->lockedAfterFailure($userId, $username) ? 'locked' : 'totp');
         }
         $this->logger->info('nfx 2FA: Anmeldung mit App-Code', ['user' => $username]);
     }
@@ -135,42 +144,25 @@ class SecondFactorUserRepository implements UserRepositoryInterface
         if (!$valid) {
             throw $this->wrongCode('mail-expired');
         }
-        $this->reserveAttempt($userId);
+        if (!$this->limiter->reserve((string) hex2bin($userId))) {
+            throw $this->wrongCode('locked');
+        }
         // Hash im WHERE: von zwei gleichzeitigen Anfragen mit demselben Code kommt nur eine durch.
         if (!password_verify($code, (string) $row['mail_code_hash']) || $this->connection->executeStatement(
-            'UPDATE nfx_admin_two_factor SET mail_code_hash = NULL, mail_code_expires = NULL, failed_attempts = 0 WHERE user_id = :id AND mail_code_hash = :h',
+            'UPDATE nfx_admin_two_factor SET mail_code_hash = NULL, mail_code_expires = NULL, failed_attempts = 0, locked_until = NULL WHERE user_id = :id AND mail_code_hash = :h',
             ['id' => hex2bin($userId), 'h' => $row['mail_code_hash']]
         ) === 0) {
             $this->logger->warning('nfx 2FA: falscher Mail-Code', ['user' => $username]);
-            throw $this->wrongCode($this->lockIfExhausted($userId, $username) ? 'locked' : 'mail');
+            throw $this->wrongCode($this->lockedAfterFailure($userId, $username) ? 'locked' : 'mail');
         }
         $this->logger->info('nfx 2FA: Anmeldung mit Mail-Code', ['user' => $username]);
     }
 
-    /**
-     * Zählt den Versuch, BEVOR der Code geprüft wird, und zwar in einem einzigen UPDATE. So helfen auch viele
-     * gleichzeitige Anfragen nicht über die Grenze. Der Zähler gilt für App- und Mail-Codes und überlebt neue Mail-Codes.
-     */
-    private function reserveAttempt(string $userId): void
+    private function lockedAfterFailure(string $userId, string $username): bool
     {
-        if ($this->connection->executeStatement(
-            'UPDATE nfx_admin_two_factor SET failed_attempts = failed_attempts + 1
-             WHERE user_id = :id AND failed_attempts < :max AND (locked_until IS NULL OR locked_until <= :now)',
-            ['id' => hex2bin($userId), 'max' => self::MAX_FAILED, 'now' => gmdate('Y-m-d H:i:s')]
-        ) === 0) {
-            throw $this->wrongCode('locked');
-        }
-    }
-
-    private function lockIfExhausted(string $userId, string $username): bool
-    {
-        $locked = $this->connection->executeStatement(
-            'UPDATE nfx_admin_two_factor SET locked_until = :until, failed_attempts = 0, mail_code_hash = NULL, mail_code_expires = NULL
-             WHERE user_id = :id AND failed_attempts >= :max',
-            ['id' => hex2bin($userId), 'max' => self::MAX_FAILED, 'until' => gmdate('Y-m-d H:i:s', time() + self::LOCK_SECONDS)]
-        ) > 0;
+        $locked = $this->limiter->lockedAfterFailure((string) hex2bin($userId));
         if ($locked) {
-            $this->logger->warning('nfx 2FA: zu viele falsche Codes, Benutzer vorübergehend gesperrt', ['user' => $username]);
+            $this->logger->warning('nfx 2FA: zu viele Fehlversuche, Benutzer vorübergehend gesperrt', ['user' => $username]);
         }
 
         return $locked;
@@ -181,6 +173,13 @@ class SecondFactorUserRepository implements UserRepositoryInterface
         if (empty($row['email'])) {
             $this->logger->error('nfx 2FA: Benutzer ohne Mailadresse, Anmeldung abgelehnt', ['user' => $username]);
             throw $this->wrongCode('no-mail');
+        }
+        // Wie Shopware selbst: kein Versand bei „Mailversand deaktivieren“ oder im Staging-Modus. Ohne Mail keine Anmeldung,
+        // aber mit klarer Meldung statt eines Codefelds, zu dem nie eine Mail kommt.
+        if ($this->config->getBool('core.mailerSettings.disableDelivery')
+            || ($this->config->getBool('core.staging') && $this->stagingDisablesMail())) {
+            $this->logger->error('nfx 2FA: Mailversand im Shop abgeschaltet, Anmeldung abgelehnt', ['user' => $username]);
+            throw $this->wrongCode('mail-disabled');
         }
         $code = str_pad((string) random_int(0, 999_999), 6, '0', \STR_PAD_LEFT);
         $this->connection->executeStatement(
@@ -193,20 +192,22 @@ class SecondFactorUserRepository implements UserRepositoryInterface
         $host = parse_url((string) $this->env('APP_URL'), \PHP_URL_HOST) ?: ($request?->getHost() ?? 'Shop');
         $ip = $request?->getClientIp() ?? 'unbekannt';
         try {
-            // Shopware rendert Betreff und Text als Twig. Werte aus der Datenbank (Vorname, Benutzername) gehen deshalb
-            // als Daten hinein und nie in den Vorlagentext: sonst könnte ein Benutzer über seinen Namen Twig ausführen.
-            $mail = $this->mailService->send([
-                'recipients' => [$row['email'] => $username],
-                'senderName' => $host,
-                'salesChannelId' => null,
-                'subject' => 'Anmeldecode {{ code }} für {{ host }}',
-                'contentPlain' => "Hallo {{ name }},\n\ndein Code für die Anmeldung im Shop-Backend von {{ host }}: {{ code }}\n\nEr gilt 10 Minuten. Anmeldung von IP {{ ip }}.\nWenn du das nicht warst, ändere bitte sofort dein Passwort und sag uns Bescheid.",
-                'contentHtml' => self::MAIL_HTML,
-            ], Context::createDefaultContext(), ['name' => $row['first_name'] ?: $username, 'host' => $host, 'code' => $code, 'ip' => $ip]);
-            // Shopware fängt Versandfehler selbst ab und liefert dann null statt einer Exception.
-            if ($mail === null) {
-                throw new \RuntimeException('Shopware hat die Mail nicht verschickt (Details im Shopware-Log)');
+            // Direkt über den Mailer (dieselbe Versandart wie in den Einstellungen), NICHT über den MailService von Shopware:
+            // Der schreibt Mailinhalt und Vorlagendaten ins Ereignisprotokoll (log_entry, var/log), Plugins wie das Mail-Archiv
+            // speichern die Mail, und die BCC-Adresse aus den Einstellungen bekäme eine Kopie. Der Code soll nur zum Benutzer.
+            $sender = trim($this->config->getString('core.basicInformation.email')) ?: trim($this->config->getString('core.mailerSettings.senderAddress'));
+            if ($sender === '') {
+                throw new \RuntimeException('keine Absenderadresse in den Einstellungen (Stammdaten oder Mailer)');
             }
+            // strtr ersetzt in einem Durchgang: Platzhalter in den Werten (z. B. im Vornamen) bleiben wörtlich.
+            $values = ['{name}' => (string) ($row['first_name'] ?: $username), '{host}' => $host, '{code}' => $code, '{ip}' => $ip];
+            $html = array_map(static fn (string $v): string => htmlspecialchars($v, \ENT_QUOTES | \ENT_SUBSTITUTE, 'UTF-8'), $values);
+            $this->mailer->send((new Email())
+                ->from(new Address($sender, $host))
+                ->to(new Address((string) $row['email'], $username))
+                ->subject(strtr(self::MAIL_SUBJECT, $values))
+                ->text(strtr(self::MAIL_TEXT, $values))
+                ->html(strtr(self::MAIL_HTML, $html)));
         } catch (\Throwable $e) {
             // Sicher scheitern: ohne zugestellten Code keine Anmeldung, und der Code gilt nicht.
             $this->connection->executeStatement('UPDATE nfx_admin_two_factor SET mail_code_hash = NULL, mail_code_expires = NULL WHERE user_id = :id', ['id' => hex2bin($userId)]);
@@ -214,6 +215,14 @@ class SecondFactorUserRepository implements UserRepositoryInterface
             throw $this->wrongCode('mail-failed');
         }
         $this->logger->info('nfx 2FA: Mail-Code verschickt', ['user' => $username]);
+    }
+
+    /** shopware.staging.mailing.disable_delivery (Standard true); als Parameter nicht in jeder Shopware-Version garantiert. */
+    private function stagingDisablesMail(): bool
+    {
+        $key = 'shopware.staging.mailing.disable_delivery';
+
+        return !$this->parameters->has($key) || (bool) $this->parameters->get($key);
     }
 
     /**

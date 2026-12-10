@@ -30,7 +30,9 @@
             <p v-if="nfx2fa.msg" role="status" style="margin: 12px 0; padding: 10px 14px; border-radius: 4px; background: #e3f6ec; color: #0b6b3a;">{{ nfx2fa.msg }}</p>
             <p v-if="nfx2fa.error" role="alert" style="margin: 12px 0; padding: 10px 14px; border-radius: 4px; background: #fbe5ea; color: #c0102c;">{{ nfx2fa.error }}</p>
 
-            <div v-if="nfx2fa.app">
+            <p v-if="nfx2fa.loading" class="nfx-2fa-loading" style="margin: 8px 0 0; color: #52667a;"><span v-if="!nfx2fa.error">Wird geladen …</span></p>
+
+            <div v-else-if="nfx2fa.app">
                 <p style="margin: 8px 0 16px;"><strong>Authenticator-App ist eingerichtet.</strong> Der Code für die Anmeldung kommt aus deiner App.</p>
                 <form @submit.prevent="nfx2faSend('remove')" style="display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end;">
                     <label style="flex: 1 1 220px;">Dein Passwort
@@ -114,8 +116,9 @@
                                 this.nfxOtp = '';
                                 // Eigene Meldung im Formular: createNotificationError gibt es auf der Login-Seite nicht in jeder Shopware-Version.
                                 this.nfxError = {
-                                    'locked': 'Zu viele falsche Codes. Die Anmeldung ist für 15 Minuten gesperrt.',
+                                    'locked': 'Zu viele Fehlversuche. Die Anmeldung ist für 15 Minuten gesperrt.',
                                     'mail-failed': 'Der Code konnte nicht per Mail verschickt werden. Bitte den Shop-Betreiber informieren.',
+                                    'mail-disabled': 'Der Mailversand des Shops ist abgeschaltet, deshalb kann kein Code kommen. Bitte den Shop-Betreiber informieren.',
                                     'no-mail': 'Für diesen Benutzer ist keine E-Mail-Adresse hinterlegt.'
                                 }[kind] || 'Der Code ist falsch oder abgelaufen.';
                                 if (kind !== 'totp' && kind !== 'mail') { this.nfxReset(); }
@@ -137,7 +140,7 @@
                     data: function () {
                         // Kartenbreite wie die Karten von Shopware: 6.6 hat 800px, 6.7 hat 960px.
                         var v66 = /^6\.6\./.test(String(((Shopware.Context.app || {}).config || {}).version));
-                        return { nfx2fa: { width: v66 ? '800px' : '960px', app: false, secret: '', qr: '', code: '', password: '', msg: '', error: '', busy: false } };
+                        return { nfx2fa: { width: v66 ? '800px' : '960px', loading: true, app: false, secret: '', qr: '', code: '', password: '', msg: '', error: '', busy: false } };
                     },
                     created: function () { this.nfx2faSend('status'); },
                     methods: {
@@ -159,12 +162,17 @@
                                     return;
                                 }
                                 s.app = r.data.app;
+                                s.loading = false;
                                 s.secret = s.qr = s.code = s.password = '';
                                 if (action === 'confirm') { s.msg = 'Die App ist eingerichtet. Ab der nächsten Anmeldung gilt der Code aus der App.'; }
                                 if (action === 'remove') { s.msg = 'Die App ist entfernt. Der Code kommt wieder per Mail.'; }
                             }).catch(function (e) {
                                 var kind = e && e.response && e.response.data && e.response.data.error;
-                                s.error = kind === 'password' ? 'Das Passwort ist falsch.'
+                                if (kind === 'locked') { s.password = ''; }
+                                // Ohne Status keine Anzeige „per Mail“: Die Karte bleibt beim Laden stehen, mit Fehlermeldung.
+                                s.error = action === 'status' ? 'Der Stand des zweiten Faktors konnte nicht geladen werden. Bitte Seite neu laden.'
+                                    : kind === 'locked' ? 'Zu viele Fehlversuche. Anmeldung und diese Einstellungen sind für 15 Minuten gesperrt.'
+                                    : kind === 'password' ? 'Das Passwort ist falsch.'
                                     : kind === 'code' ? 'Der Code passt nicht. Prüfe, ob die Uhrzeit auf dem Handy stimmt, und nimm den aktuellen Code.'
                                     : 'Das hat nicht geklappt. Bitte Seite neu laden und noch einmal versuchen.';
                             }).finally(function () { s.busy = false; });
