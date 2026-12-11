@@ -1,9 +1,9 @@
 # NfxAdminTwoFactor
 
-![Version 0.4.1](https://img.shields.io/badge/Version-0.4.1-0870ff)
+![Version 0.4.2](https://img.shields.io/badge/Version-0.4.2-0870ff)
 ![Shopware ab 6.6.5 und 6.7](https://img.shields.io/badge/Shopware-6.6.5%2B%20%7C%206.7-189eff)
 ![PHP 8.2 und 8.3](https://img.shields.io/badge/PHP-8.2%20%7C%208.3-777bb4)
-![73 Prüfungen im API-Test](https://img.shields.io/badge/Tests-73%20F%C3%A4lle%20im%20API--Test-2ea44f)
+![85 von 85 Prüfungen je Version](https://img.shields.io/badge/Tests-85%20von%2085%20je%20Version-2ea44f)
 ![Keine Abhängigkeiten](https://img.shields.io/badge/Abh%C3%A4ngigkeiten-keine-lightgrey)
 
 **Zweiter Faktor für die Shopware-Administration.** Nach dem richtigen Passwort verlangt der Shop einen 6-stelligen Code: aus einer Authenticator-App oder per Mail. Ein gestohlenes Passwort allein reicht dann nicht mehr für das Backend.
@@ -12,12 +12,12 @@
 
 | | |
 |---|---|
-| Version | 0.4.1 |
+| Version | 0.4.2 |
 | Shopware | 6.6 ab 6.6.5 und 6.7, siehe [Kompatibilität](#kompatibilität) |
 | Abhängigkeiten | keine (TOTP und QR-Code sind im Plugin selbst gebaut) |
 | Administration-Build | nicht nötig |
 | Einrichtung | Installieren genügt. Ohne App kommt der Code per Mail. Die App richtet jeder Benutzer selbst im Profil ein, mit QR-Code. |
-| Status | Prototyp, 73 automatische Prüfungen im API-Test |
+| Status | Prototyp, 85 automatische Prüfungen je Shopware-Version |
 
 ## Kompatibilität
 
@@ -103,7 +103,7 @@ Die Bilder stammen aus Shopware 6.7.16.2. In 6.6 sieht die Login-Seite anders au
 
 ![Falscher Code](docs/screenshots/03-code-falsch.png)
 
-**6. Nach 5 falschen Codes ist die Anmeldung für 15 Minuten gesperrt.**
+**6. Nach 5 falschen Codes ist die Anmeldung gesperrt: beim ersten Mal 15 Minuten, bei Wiederholung länger.** Das Bild zeigt den Meldungstext bis 0.4.1.
 
 ![Gesperrt](docs/screenshots/07-gesperrt.png)
 
@@ -134,7 +134,7 @@ flowchart TD
     N -- nein --> S{Passwort bestätigen<br>mit eigener Sitzung?}
     S -- ja --> OK2[Bestätigt, kein Code nötig]
     S -- nein --> L{Gesperrt?}
-    L -- ja --> G[Abgelehnt<br>15 Minuten warten]
+    L -- ja --> G[Abgelehnt<br>warten, bis die Sperre endet]
     L -- nein --> T{App eingerichtet?}
     T -- ja --> C1[Code aus der App]
     T -- nein --> M[Code per Mail]
@@ -153,7 +153,17 @@ flowchart TD
 | Neuer Code | alle 30 Sekunden in der App | frühestens 60 Sekunden nach dem letzten; vorher bleibt der alte gültig |
 | Gespeichert | Schlüssel der App | nur ein Hash des Codes |
 
-**Sperre:** Nach 5 Fehlversuchen ist der Benutzer 15 Minuten gesperrt. Fehlversuche sind falsche Codes (App und Mail) und falsche Passwörter in der Karte im Profil, alles in einem Zähler. Ein neuer Mail-Code setzt ihn nicht zurück, ein richtiges Passwort im Profil auch nicht, nur eine erfolgreiche Anmeldung. Während der Sperre gibt es keine Mail und keine Prüfung, auch nicht mit dem richtigen Code, und die Karte im Profil nimmt keine Änderung an. Die Sperre endet immer nach 15 Minuten von selbst.
+**Sperre:** Nach 5 Fehlversuchen ist der Benutzer gesperrt. Fehlversuche sind falsche Codes (App und Mail) und falsche Passwörter in der Karte im Profil, alles in einem Zähler. Ein neuer Mail-Code setzt ihn nicht zurück, ein richtiges Passwort im Profil auch nicht, nur eine erfolgreiche Anmeldung. Während der Sperre gibt es keine Mail und keine Prüfung, auch nicht mit dem richtigen Code, und die Karte im Profil nimmt keine Änderung an.
+
+**Die Sperre wächst.** Die erste Sperre dauert 15 Minuten. Jede weitere Sperre ohne erfolgreiche Anmeldung dazwischen dauert doppelt so lang, höchstens 24 Stunden:
+
+| Sperre | 1. | 2. | 3. | 4. | 5. | 6. | 7. | ab der 8. |
+|---|---|---|---|---|---|---|---|---|
+| Dauer | 15 min | 30 min | 1 h | 2 h | 4 h | 8 h | 16 h | 24 h |
+
+Eine erfolgreiche Anmeldung setzt die Stufe zurück. Jede Sperre endet von selbst.
+
+**Mail bei Sperre.** Bei jeder Sperre bekommt der Benutzer eine Mail mit der Dauer und dem Hinweis, das Passwort zu ändern. Wer falsche Codes schickt, kennt ja schon das Passwort. Das gilt auch für Benutzer mit App.
 
 Ein falsches Passwort zählt hier nicht mit. Dafür ist weiter Shopware zuständig.
 
@@ -258,11 +268,17 @@ Der Notschalter braucht Serverzugang. Über das Backend oder die API lässt er s
 
 ## Sperre aufheben
 
-Die Sperre endet nach 15 Minuten von selbst. Wer nicht warten kann, hebt sie in der Datenbank auf:
+Jede Sperre endet von selbst: die erste nach 15 Minuten, wiederholte Sperren später, höchstens nach 24 Stunden. Wer nicht warten kann, hebt sie auf dem Server auf:
+
+```bash
+bin/console nfx:2fa:totp <benutzername> --unlock
+```
+
+Der Befehl setzt auch die Stufe der Sperre zurück. Dasselbe in der Datenbank:
 
 ```sql
 UPDATE nfx_admin_two_factor t JOIN user u ON u.id = t.user_id
-SET t.locked_until = NULL, t.failed_attempts = 0
+SET t.locked_until = NULL, t.failed_attempts = 0, t.lock_count = 0
 WHERE u.username = 'benutzername';
 ```
 
@@ -318,7 +334,10 @@ Im Profil die App entfernen und mit dem neuen Handy neu einrichten.
 Spam-Ordner prüfen. Dann den Mailversand des Shops prüfen und ins Protokoll schauen (siehe [Fehlersuche](#fehlersuche)). Bis das läuft, hilft der [Notschalter](#notschalter).
 
 **Ich bin gesperrt.**
-15 Minuten warten oder die [Sperre aufheben](#sperre-aufheben).
+Die Dauer steht in der Mail, die du bei der Sperre bekommst. Warten oder die [Sperre aufheben](#sperre-aufheben) lassen.
+
+**Ich habe eine Mail „Anmeldung gesperrt“ bekommen, war es aber nicht.**
+Dann kennt jemand dein Passwort. Ändere es über „Passwort vergessen“ auf der Login-Seite und informiere den Shop-Betreiber.
 
 **Warum kommt beim zweiten Versuch keine neue Mail?**
 Der Shop schickt frühestens nach 60 Sekunden einen neuen Code. Bis dahin gilt der Code aus der letzten Mail.
@@ -359,7 +378,7 @@ Nein. Es arbeitet nur bei der Anmeldung im Backend.
 | App-Code immer falsch | Uhr von Server oder Handy geht falsch, oder Schlüssel wurde neu erzeugt | Uhrzeit prüfen, App neu einrichten |
 | Karte „Zweiter Faktor“ fehlt im Profil | Alter Stand der Administration im Cache | `bin/console cache:clear`, Browser neu laden |
 | „Der Code passt nicht“ bei der Einrichtung | Uhr von Server oder Handy geht falsch, oder der Code ist schon abgelaufen | Uhrzeit prüfen, den aktuellen Code nehmen |
-| „Zu viele Fehlversuche“ | 5 falsche Codes oder falsche Passwörter im Profil | 15 Minuten warten oder [Sperre aufheben](#sperre-aufheben) |
+| „Zu viele Fehlversuche“ | 5 falsche Codes oder falsche Passwörter im Profil | Warten (15 Minuten, bei Wiederholung länger) oder [Sperre aufheben](#sperre-aufheben) |
 | Migration bricht beim Installieren | `._*`-Dateien von macOS im Plugin-Ordner | Dateien löschen, neu installieren |
 
 Alle Meldungen des Plugins im Log finden:
@@ -423,7 +442,7 @@ Die Kennung steht im Feld `detail` des Fehlers.
 | 401 | `nfx-otp-wrong-mail-failed` | Mail konnte nicht verschickt werden |
 | 401 | `nfx-otp-wrong-mail-disabled` | Mailversand im Shop abgeschaltet („E-Mail-Versand deaktivieren“ oder Staging-Modus) |
 | 401 | `nfx-otp-wrong-no-mail` | Benutzer hat keine Mailadresse |
-| 401 | `nfx-otp-wrong-locked` | zu viele Fehlversuche, 15 Minuten gesperrt |
+| 401 | `nfx-otp-wrong-locked` | zu viele Fehlversuche, gesperrt (15 Minuten, bei Wiederholung länger) |
 | 200 | – | angemeldet |
 
 ### Einrichtung im Profil
@@ -464,6 +483,8 @@ Eigene Tabelle `nfx_admin_two_factor`, eine Zeile je Benutzer:
 | `mail_code_expires` | Ablaufzeit des Mail-Codes (UTC) |
 | `failed_attempts` | Fehlversuche (falsche Codes, falsche Passwörter im Profil) seit der letzten erfolgreichen Anmeldung |
 | `locked_until` | Ende der Sperre (UTC), leer ohne Sperre |
+| `lock_count` | Sperren seit der letzten erfolgreichen Anmeldung; bestimmt die Dauer der nächsten Sperre |
+| `lock_notified` | Sperre, zu der die Mail an den Benutzer schon verschickt ist |
 | `mail_code_attempts` | aus 0.2.0, nicht mehr benutzt |
 
 Die Daten liegen bewusst nicht in Custom Fields. Custom Fields kann jeder Admin über die API lesen, diese Tabelle nicht.
@@ -474,7 +495,7 @@ Das Plugin schreibt ins normale Shopware-Log (`var/log/`), Zeilen beginnen mit `
 
 - Info: Anmeldung mit App-Code, Anmeldung mit Mail-Code, Mail-Code verschickt, App eingerichtet.
 - Warnung: falscher App-Code, falscher Mail-Code, Benutzer gesperrt, Anmeldung mit aktivem Notschalter, App entfernt, falsches Passwort in der Profilkarte.
-- Fehler: Mail nicht verschickt, Mailversand abgeschaltet, Benutzer ohne Mailadresse.
+- Fehler: Mail nicht verschickt, Mailversand abgeschaltet, Benutzer ohne Mailadresse, Mail zur Sperre nicht verschickt.
 
 Codes und Passwörter stehen nie im Log, nur der Benutzername. Seit 0.4.1 steht der Mail-Code auch nicht mehr im Ereignisprotokoll von Shopware oder in einem Mail-Archiv (siehe [Technik](#technik)).
 
@@ -493,7 +514,8 @@ app.WARNING: nfx 2FA: zu viele Fehlversuche, Benutzer vorübergehend gesperrt {"
 Der Angreifer kennt Benutzername und Passwort eines Admin-Benutzers. Er hat keinen Zugriff auf das Postfach, das Handy oder den Server. Dann kommt er nicht ins Backend:
 
 - Jeder Passwort-Login braucht einen Code, auch `user-verified` von außen.
-- Raten hilft nicht: 5 Versuche, dann 15 Minuten Sperre. Das gilt auch für das Passwort in der Profilkarte. Das sind höchstens 480 Versuche am Tag bei 1.000.000 möglichen Codes.
+- Raten hilft nicht: 5 Versuche, dann Sperre. Die Sperre wächst von 15 Minuten bis 24 Stunden. Auf Dauer bleiben 5 Versuche am Tag bei 1.000.000 möglichen Codes. Das gilt auch für das Passwort in der Profilkarte.
+- Der Benutzer merkt den Angriff: Bei jeder Sperre bekommt er eine Mail.
 - Ein mitgelesener Code lässt sich nicht noch einmal benutzen.
 
 ### Audit vom 09.12.2026
@@ -532,12 +554,23 @@ Neu in 0.4.0 und mitgeprüft: die Einrichtung im Profil. Jeder Benutzer ändert 
 | 14 | niedrig | Abgeschalteter Mailversand („E-Mail-Versand deaktivieren“, Staging-Modus) sah wie ein erfolgreicher Versand aus: Codefeld, aber nie eine Mail. | behoben: klare Meldung, Anmeldung abgelehnt |
 | 15 | Hinweis | Die Profilkarte zeigte während des Ladens „Code kommt per Mail“ und „App einrichten“, auch bei eingerichteter App. | behoben: „Wird geladen …“, bei Fehler eine Meldung |
 
+### Nachtrag vom 11.12.2026, Prüfung von 0.4.1
+
+| # | Schwere | Fund in 0.4.1 | Stand 0.4.2 |
+|---|---|---|---|
+| 16 | mittel | Die Sperre dauerte immer 15 Minuten. Wer das Passwort kannte, hatte damit 480 Versuche am Tag, ohne Ende. Gerechnet ergibt das für einen Benutzer mit App (3 Codes gelten gleichzeitig) 4 % Trefferchance in 30 Tagen und 41 % in einem Jahr, mit Mail-Code 1,4 % und 16 %. Ein Benutzer mit App bekam davon nichts mit, es stand nur im Log. | behoben: Die Sperre wächst bis 24 Stunden, auf Dauer bleiben 5 Versuche am Tag (unter 1 % im Jahr). Der Benutzer bekommt bei jeder Sperre eine Mail. |
+| 17 | Hinweis | `tests/api-test.sh` hatte zwei Fehler. Der Mailversand blieb auf Shopware 6.6 nach einem Testschritt abgeschaltet (23 Folgefehler), und ein Fall erwartete einen falschen Zählerstand. 0.4.1 war deshalb nicht mit dem Skript geprüft. | behoben, 85 von 85 Fällen auf vier Versionen |
+
+Ohne Fund geprüft: Ungewöhnliche Werte im Codefeld (Liste, Objekt, `true`, `null`) umgehen nichts und zählen keinen Versuch. Der Mailer verschickt sofort, nicht über eine Warteschlange. Scheitert der Versand, schreibt Shopware die Mail samt Code ins Ereignisprotokoll; dieser Code ist dann aber schon ungültig. Die Rückgabe eines Versuchs im Profil lässt sich nicht nutzen, um eine Sperre aufzuheben.
+
 ### Grenzen, die bleiben
+
+- **Plugin abschalten:** Jede Admin-Sitzung mit dem Recht für Erweiterungen kann das Plugin über Backend oder API abschalten, ohne „Passwort bestätigen“. Danach reicht für alle wieder das Passwort. Geprüft auf 6.7.16.2. Das ist Shopware-Standard und im Plugin nicht zu verhindern. Das Recht für Erweiterungen deshalb nur wenigen Rollen geben.
 
 - **Mail als zweiter Faktor:** Wer das Postfach des Benutzers hat, bekommt den Code. Er kann über „Passwort vergessen“ auch das Passwort neu setzen. Für Benutzer ohne App ist das Postfach dann der einzige Schutz. Die App ist deshalb sicherer.
 - **App-Schlüssel im Klartext:** `totp_secret` liegt lesbar in der Datenbank. Wer die Datenbank oder ein Backup lesen kann, kann App-Codes erzeugen.
 - **Code im Betreff der Mail:** Bequem, aber auf einem gesperrten Handy in der Vorschau sichtbar.
-- **Sperre als Störmittel:** Wer das Passwort kennt, kann den Benutzer immer wieder 15 Minuten aussperren. Er kommt damit nicht hinein, und die Sperre zeigt, dass das Passwort bekannt ist. Dasselbe gilt für jemanden mit einer gekaperten Sitzung, der in der Profilkarte Passwörter rät.
+- **Sperre als Störmittel:** Wer das Passwort kennt, kann den Benutzer immer wieder aussperren, mit wachsender Sperre bis zu 24 Stunden am Stück. Er kommt damit nicht hinein. Der Benutzer bekommt eine Mail und ändert das Passwort über „Passwort vergessen“; die laufende Sperre hebt dann der Betreiber mit `--unlock` auf. Dasselbe gilt für jemanden mit einer gekaperten Sitzung, der in der Profilkarte Passwörter rät.
 - **Bestehende Sitzungen** bleiben nach der Installation gültig, bis sie ablaufen.
 - **Keine Ersatzcodes:** Bei verlorenem Handy hilft nur jemand mit Serverzugang.
 - **Benutzer ohne Passwort** (nur SSO): Die Einrichtung im Profil verlangt das Passwort und geht für sie nicht. Sie brauchen den Code aber auch nicht, siehe [Was nicht betroffen ist](#was-nicht-betroffen-ist).
@@ -555,7 +588,7 @@ Drei Prüfungen liegen im Ordner `tests/`:
 |---|---|
 | `tests/totp-rfc6238.php` | die TOTP-Berechnung gegen die Testwerte aus RFC 6238 |
 | `tests/qrcode.php` | den QR-Code gegen Prüfsummen von Codes, die ein unabhängiger Leser (OpenCV) richtig gelesen hat |
-| `tests/api-test.sh` | 73 Fälle über die API gegen einen laufenden Testshop |
+| `tests/api-test.sh` | 85 Fälle über die API gegen einen laufenden Testshop |
 
 So läuft der Test gegen einen frischen Shop in Docker:
 
@@ -576,6 +609,15 @@ Das Skript nur gegen Testshops fahren. Es leert die Tabelle des Plugins und legt
 
 **Mail-Code von Hand testen:** Seit 0.4.1 steht der Code in keinem Log mehr. Auf einem Testshop ohne echtes Postfach hilft ein Mail-Fänger wie [Mailpit](https://mailpit.axllent.org/): Mailer in den Einstellungen auf SMTP `localhost:1025` stellen, die Mails erscheinen unter http://localhost:8025.
 
+### Ergebnis 0.4.2 vom 11.12.2026
+
+| | 6.6.10.5 | 6.6.10.32 | 6.7.2.2 | 6.7.16.2 |
+|---|---|---|---|---|
+| API-Test, 85 Fälle | 85 ok | 85 ok | 85 ok | 85 ok |
+| Update von 0.4.1 auf 0.4.2 (neue Spalten) | – | – | – | ok |
+
+Im Browser ist 0.4.2 nicht geprüft. Geändert sind dort nur zwei Meldungstexte.
+
 ### Ergebnis 0.4.1 vom 10.12.2026
 
 Geprüft auf Shopware 6.7.11.1 (PHP 8.3) mit eigenem SMTP-Empfänger, über API und im Browser:
@@ -589,7 +631,7 @@ Geprüft auf Shopware 6.7.11.1 (PHP 8.3) mit eigenem SMTP-Empfänger, über API 
 
 Auf Shopware 6.6.10.5 von Hand geprüft, mit echtem Postfach: Anmeldung mit Mail-Code, Anmeldung mit App-Code, Einrichtung in der Profilkarte.
 
-Das erweiterte `tests/api-test.sh` (73 Fälle) ist für 0.4.1 noch nicht gefahren.
+Das erweiterte `tests/api-test.sh` (73 Fälle) lief für 0.4.1 erst am 11.12.2026, nach der Korrektur des Skripts: 73 von 73 auf 6.6.10.5 und 6.7.16.2.
 
 ### Ergebnis 0.4.0 vom 10.12.2026
 
@@ -624,21 +666,28 @@ Die Fälle im Überblick (Stand 0.4.1):
 | Authenticator-App | Einrichten per Befehl, Code nötig (keine Mail), falscher Code, richtiger Code, Code zweimal benutzt, älterer Code |
 | Passwort bestätigen | mit eigener Sitzung, mit Sitzung eines anderen Benutzers, mit erfundenem Token, ohne Token, eigene Sitzung mit falschem Passwort, eigene Sitzung bei normalem Login |
 | Einrichtung im Profil | Status, kein Zugriff ohne Anmeldung, kein Zugriff für Integrationen, Schlüssel und QR-Code, nichts gespeichert vor dem Aktivieren, falsches Passwort, falscher Code, zu kurzer Schlüssel, Aktivieren, Code der Einrichtung gilt nicht für die Anmeldung, anderer Benutzer sieht und ändert nur sich selbst, Entfernen, richtiges Passwort zählt nicht, 5. falsches Passwort sperrt auch die Anmeldung |
+| Wachsende Sperre | 15, 30 und 60 Minuten, Obergrenze 24 Stunden, genau eine Mail je Sperre auch bei 8 gleichzeitigen Anfragen, Dauer in der Mail, `--unlock`, erfolgreiche Anmeldung setzt die Stufe zurück, richtiges Passwort im Profil beim 5. Versuch sperrt nicht |
 | Mailtext | Vorname mit Twig-Code bleibt wörtlich, HTML ist maskiert |
 | Rest | Integration ohne Code, Refresh-Token ohne Code, Notschalter an und aus, App entfernen, Tabelle nicht über die API lesbar |
 
 ## Was noch besser werden kann
 
-Nach Nutzen geordnet. Nichts davon ist in 0.4.1 enthalten.
+Nach Nutzen geordnet. Nichts davon ist in 0.4.2 enthalten.
 
 1. **Ersatzcodes:** Zehn Einmal-Codes für den Fall „Handy weg“.
 2. **App-Schlüssel verschlüsselt speichern:** Dann reicht ein Datenbank-Backup allein nicht mehr für App-Codes.
 3. **App zur Pflicht machen:** Je Benutzer oder Rolle festlegen, dass Mail nicht genügt.
-4. **Mail an den Benutzer bei Sperre:** „Jemand kennt dein Passwort.“
-5. **Englische Texte** für Codefeld, Profilkarte und Mail.
-6. **Befehl zum Entsperren** statt SQL.
+4. **Englische Texte** für Codefeld, Profilkarte und Mail.
 
 ## Änderungen
+
+### 0.4.2 (11.12.2026)
+
+- Sicherheit: Die Sperre wächst. Erst 15 Minuten, dann bei jeder weiteren Sperre doppelt so lang, höchstens 24 Stunden. Eine erfolgreiche Anmeldung setzt das zurück. Vorher waren auf Dauer 480 Versuche am Tag möglich.
+- Neu: Bei jeder Sperre bekommt der Benutzer eine Mail mit der Dauer und dem Hinweis, das Passwort zu ändern.
+- Neu: `bin/console nfx:2fa:totp <benutzername> --unlock` hebt eine Sperre auf.
+- Zwei neue Spalten in der Tabelle (`lock_count`, `lock_notified`). Das Update legt sie an, eingerichtete Apps bleiben erhalten.
+- Tests: zwei Fehler im Skript behoben, 85 statt 73 Fälle.
 
 ### 0.4.1 (10.12.2026)
 
@@ -682,13 +731,14 @@ Nach Nutzen geordnet. Nichts davon ist in 0.4.1 enthalten.
 |---|---|
 | `src/NfxAdminTwoFactor.php` | Plugin-Klasse, räumt bei der Deinstallation auf |
 | `src/Auth/SecondFactorUserRepository.php` | Decorator auf den OAuth-`UserRepository`: prüft App- oder Mail-Code, verschickt die Mail |
-| `src/Auth/AttemptLimiter.php` | Zähler für Fehlversuche und Sperre, gemeinsam für Anmeldung und Profilkarte |
+| `src/Auth/AttemptLimiter.php` | Zähler für Fehlversuche, wachsende Sperre und Mail bei Sperre, gemeinsam für Anmeldung und Profilkarte |
 | `src/Auth/Totp.php` | TOTP nach RFC 6238 (SHA1, 30 Sekunden, 6 Stellen) ohne Fremdbibliothek |
 | `src/Auth/QrCode.php` | QR-Code als SVG ohne Fremdbibliothek |
 | `src/Controller/TwoFactorController.php` | Routen für die Einrichtung im Profil |
 | `src/Command/TotpCommand.php` | Konsolenbefehl `nfx:2fa:totp` für den Betreiber: App entfernen oder einrichten |
 | `src/Migration/Migration1763030000AdminTwoFactor.php` | legt die Tabelle `nfx_admin_two_factor` an |
 | `src/Migration/Migration1765300000LoginLock.php` | ergänzt Zähler und Sperre |
+| `src/Migration/Migration1765410000LockEscalation.php` | ergänzt Sperrstufe und Merker für die Mail bei Sperre |
 | `src/Resources/config/services.xml` | registriert Decorator, Controller und Befehl |
 | `src/Resources/config/routes.xml` | lädt die Routen des Controllers |
 | `src/Resources/views/administration/index.html.twig` | Codefeld auf der Login-Seite und Karte im Profil |

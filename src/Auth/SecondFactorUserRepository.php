@@ -120,7 +120,7 @@ class SecondFactorUserRepository implements UserRepositoryInterface
         // Ein Code gilt nur einmal (kein Wiederverwenden eines mitgelesenen Codes). Die Bedingung steht im UPDATE,
         // damit auch zwei gleichzeitige Anfragen mit demselben Code nicht beide durchkommen.
         if ($step === null || $this->connection->executeStatement(
-            'UPDATE nfx_admin_two_factor SET totp_last_step = :s, failed_attempts = 0, locked_until = NULL WHERE user_id = :id AND (totp_last_step IS NULL OR totp_last_step < :s)',
+            'UPDATE nfx_admin_two_factor SET totp_last_step = :s, failed_attempts = 0, locked_until = NULL, lock_count = 0 WHERE user_id = :id AND (totp_last_step IS NULL OR totp_last_step < :s)',
             ['s' => $step, 'id' => hex2bin($userId)]
         ) === 0) {
             $this->logger->warning('nfx 2FA: falscher App-Code', ['user' => $username]);
@@ -149,7 +149,7 @@ class SecondFactorUserRepository implements UserRepositoryInterface
         }
         // Hash im WHERE: von zwei gleichzeitigen Anfragen mit demselben Code kommt nur eine durch.
         if (!password_verify($code, (string) $row['mail_code_hash']) || $this->connection->executeStatement(
-            'UPDATE nfx_admin_two_factor SET mail_code_hash = NULL, mail_code_expires = NULL, failed_attempts = 0, locked_until = NULL WHERE user_id = :id AND mail_code_hash = :h',
+            'UPDATE nfx_admin_two_factor SET mail_code_hash = NULL, mail_code_expires = NULL, failed_attempts = 0, locked_until = NULL, lock_count = 0 WHERE user_id = :id AND mail_code_hash = :h',
             ['id' => hex2bin($userId), 'h' => $row['mail_code_hash']]
         ) === 0) {
             $this->logger->warning('nfx 2FA: falscher Mail-Code', ['user' => $username]);

@@ -27,6 +27,7 @@ class TotpCommand extends Command
     {
         $this->addArgument('username', InputArgument::REQUIRED)
             ->addOption('remove', null, InputOption::VALUE_NONE)
+            ->addOption('unlock', null, InputOption::VALUE_NONE, 'Sperre nach zu vielen Fehlversuchen aufheben')
             ->addOption('issuer', null, InputOption::VALUE_REQUIRED, 'Name in der App', 'Shopware');
     }
 
@@ -38,6 +39,12 @@ class TotpCommand extends Command
             $output->writeln('<error>Benutzer nicht gefunden</error>');
 
             return self::FAILURE;
+        }
+        if ($input->getOption('unlock')) {
+            $this->connection->executeStatement('UPDATE nfx_admin_two_factor SET locked_until = NULL, failed_attempts = 0, lock_count = 0 WHERE user_id = :id', ['id' => $id]);
+            $output->writeln('Sperre aufgehoben.');
+
+            return self::SUCCESS;
         }
         if ($input->getOption('remove')) {
             $this->connection->executeStatement('UPDATE nfx_admin_two_factor SET totp_secret = NULL, totp_last_step = NULL WHERE user_id = :id', ['id' => $id]);

@@ -2,7 +2,7 @@
   "name": "nfx/admin-two-factor",
   "description": "Zweiter Faktor für das Shopware-Backend: Authenticator-App oder Code per Mail (Prototyp)",
   "type": "shopware-platform-plugin",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "license": "proprietary",
   "autoload": { "psr-4": { "Nfx\\AdminTwoFactor\\": "src/" } },
   "require": { "shopware/core": "~6.6.5 || ~6.7.0" },

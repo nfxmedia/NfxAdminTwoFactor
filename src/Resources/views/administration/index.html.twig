@@ -116,7 +116,7 @@
                                 this.nfxOtp = '';
                                 // Eigene Meldung im Formular: createNotificationError gibt es auf der Login-Seite nicht in jeder Shopware-Version.
                                 this.nfxError = {
-                                    'locked': 'Zu viele Fehlversuche. Die Anmeldung ist für 15 Minuten gesperrt.',
+                                    'locked': 'Zu viele Fehlversuche. Die Anmeldung ist vorübergehend gesperrt: beim ersten Mal 15 Minuten, bei Wiederholung länger. Die Dauer steht in der Mail an dich.',
                                     'mail-failed': 'Der Code konnte nicht per Mail verschickt werden. Bitte den Shop-Betreiber informieren.',
                                     'mail-disabled': 'Der Mailversand des Shops ist abgeschaltet, deshalb kann kein Code kommen. Bitte den Shop-Betreiber informieren.',
                                     'no-mail': 'Für diesen Benutzer ist keine E-Mail-Adresse hinterlegt.'
@@ -171,7 +171,7 @@
                                 if (kind === 'locked') { s.password = ''; }
                                 // Ohne Status keine Anzeige „per Mail“: Die Karte bleibt beim Laden stehen, mit Fehlermeldung.
                                 s.error = action === 'status' ? 'Der Stand des zweiten Faktors konnte nicht geladen werden. Bitte Seite neu laden.'
-                                    : kind === 'locked' ? 'Zu viele Fehlversuche. Anmeldung und diese Einstellungen sind für 15 Minuten gesperrt.'
+                                    : kind === 'locked' ? 'Zu viele Fehlversuche. Anmeldung und diese Einstellungen sind vorübergehend gesperrt. Die Dauer steht in der Mail an dich.'
                                     : kind === 'password' ? 'Das Passwort ist falsch.'
                                     : kind === 'code' ? 'Der Code passt nicht. Prüfe, ob die Uhrzeit auf dem Handy stimmt, und nimm den aktuellen Code.'
                                     : 'Das hat nicht geklappt. Bitte Seite neu laden und noch einmal versuchen.';

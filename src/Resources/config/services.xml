@@ -17,6 +17,9 @@
         </service>
         <service id="Nfx\AdminTwoFactor\Auth\AttemptLimiter">
             <argument type="service" id="Doctrine\DBAL\Connection"/>
+            <argument type="service" id="mailer.mailer"/>
+            <argument type="service" id="Shopware\Core\System\SystemConfig\SystemConfigService"/>
+            <argument type="service" id="logger"/>
         </service>
         <service id="Nfx\AdminTwoFactor\Controller\TwoFactorController" public="true">
             <argument type="service" id="Doctrine\DBAL\Connection"/>

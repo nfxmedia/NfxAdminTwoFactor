@@ -24,7 +24,7 @@ totp() { docker exec "$C" php -r 'require $argv[1]."/src/Auth/Totp.php"; echo Nf
 wrong() { [ "$1" = 000000 ] && echo 111111 || echo 000000; }
 check() { N=$((N+1)); if [ "$2" = "$3" ]; then printf '  ok   %2d  %-58s %s\n' "$N" "$1" "$3"; else FAIL=$((FAIL+1)); printf '  FAIL %2d  %-58s erwartet "%s", bekommen "%s"\n' "$N" "$1" "$2" "$3"; fi; }
 reset() { sql "DELETE FROM nfx_admin_two_factor"; }
-unlock() { sql "UPDATE nfx_admin_two_factor SET locked_until = NULL, failed_attempts = 0, totp_last_step = NULL"; }
+unlock() { sql "UPDATE nfx_admin_two_factor SET locked_until = NULL, failed_attempts = 0, lock_count = 0, totp_last_step = NULL"; }
 
 echo "== $(con --version | head -1) =="
 for t in totp-rfc6238 qrcode; do docker exec "$C" php -d zend.assertions=1 -d assert.exception=1 "$PLUGIN/tests/$t.php" || FAIL=$((FAIL+1)); done
@@ -76,10 +76,10 @@ check "Mailversand kaputt" "401 nfx-otp-wrong-mail-failed" "$(res admin shopware
 check "  kein Code gespeichert" "NULL" "$(sql "SELECT IFNULL(mail_code_hash,'NULL') FROM nfx_admin_two_factor")"
 docker exec -u root -d "$C" mailcatcher --ip=0.0.0.0; sleep 2
 
-reset; con "system:config:set core.mailerSettings.disableDelivery true" >/dev/null 2>&1; m=$(mailcount)
+reset; con "system:config:set --json core.mailerSettings.disableDelivery true" >/dev/null 2>&1; m=$(mailcount)
 check "Mailversand in Shopware abgeschaltet" "401 nfx-otp-wrong-mail-disabled" "$(res admin shopware write)"
 check "  keine Mail" "$m" "$(mailcount)"
-con "system:config:set core.mailerSettings.disableDelivery false" >/dev/null 2>&1
+con "system:config:set --json core.mailerSettings.disableDelivery false" >/dev/null 2>&1
 
 echo "-- Authenticator-App"
 reset
@@ -161,11 +161,39 @@ check "  App des ersten Benutzers ist noch da" '200 {"app":true}' "$(api GET sta
 check "Entfernen mit falschem Passwort" '400 {"error":"password"}' "$(api POST remove '{"password":"falsch"}')"
 check "Entfernen mit Passwort" '200 {"app":false}' "$(api POST remove '{"password":"shopware"}')"
 check "  wieder Code per Mail" "401 nfx-otp-mail" "$(res admin shopware write)"
-api POST confirm '{"secret":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","code":"000000","password":"shopware"}' >/dev/null
+unlock; api POST confirm '{"secret":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","code":"000000","password":"shopware"}' >/dev/null
 check "richtiges Passwort in der Profilkarte zählt nicht als Fehlversuch" "0" "$(sql "SELECT t.failed_attempts FROM nfx_admin_two_factor t JOIN user u ON u.id = t.user_id WHERE u.username = 'admin'")"
 for i in 1 2 3 4; do api POST remove '{"password":"falsch"}' >/dev/null; done
 check "5. falsches Passwort in der Profilkarte sperrt" '429 {"error":"locked"}' "$(api POST remove '{"password":"falsch"}')"
 check "  auch die Anmeldung ist gesperrt" "401 nfx-otp-wrong-locked" "$(res admin shopware write)"
+reset
+
+echo "-- Wachsende Sperre, Mail bei Sperre"
+lockmin() { sql "SELECT ROUND(TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), locked_until) / 60) FROM nfx_admin_two_factor t JOIN user u ON u.id = t.user_id WHERE u.username = 'admin'"; }
+expire() { sql "UPDATE nfx_admin_two_factor SET locked_until = '2020-01-01 00:00:00'"; }
+five() { local i w; w=$(wrong "$(totp)"); for i in 1 2 3 4 5; do res admin shopware write "$w" >/dev/null; done; }
+lastmail() { local id; id=$(docker exec "$C" curl -s localhost:1080/messages | grep -oE '"id":[0-9]+' | tail -1 | cut -d: -f2); docker exec "$C" curl -s "localhost:1080/messages/$id.plain"; }
+reset; SECRET=$(con "nfx:2fa:totp admin --issuer Testshop" | grep -oE 'secret=[A-Z2-7]+' | cut -d= -f2); m=$(mailcount)
+w=$(wrong "$(totp)"); for i in $(seq 1 8); do (res admin shopware write "$w" >/dev/null) & done; wait
+check "erste Sperre dauert 15 Minuten" "15" "$(lockmin)"
+check "  genau eine Mail an den Benutzer, auch bei 8 gleichzeitigen Anfragen" "$((m+1))" "$(mailcount)"
+check "  die Mail nennt die Dauer" "ja" "$(lastmail | grep -q 'für 15 Minuten gesperrt' && echo ja || echo nein)"
+expire; five
+check "zweite Sperre dauert 30 Minuten" "30" "$(lockmin)"
+check "  wieder eine Mail" "$((m+2))" "$(mailcount)"
+expire; five
+check "dritte Sperre dauert 60 Minuten" "60" "$(lockmin)"
+sql "UPDATE nfx_admin_two_factor SET lock_count = 15"; expire; five
+check "Obergrenze: 24 Stunden" "1440" "$(lockmin)"
+check "  die Mail nennt Stunden" "ja" "$(lastmail | grep -q 'für 24 Stunden gesperrt' && echo ja || echo nein)"
+con "nfx:2fa:totp admin --unlock" >/dev/null
+check "Befehl --unlock hebt die Sperre auf" "200" "$(res admin shopware write "$(totp)")"
+five; expire
+check "richtiger Code nach Ablauf der Sperre" "200" "$(res admin shopware write "$(totp 1)")"
+check "  setzt die Sperrstufe zurück" "0" "$(sql "SELECT lock_count FROM nfx_admin_two_factor")"
+T=$(token admin shopware write "$(totp 2)"); sql "UPDATE nfx_admin_two_factor SET failed_attempts = 4"
+api POST confirm '{"secret":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","code":"000000","password":"shopware"}' >/dev/null
+check "richtiges Passwort im Profil beim 5. Versuch: keine Sperre, keine Stufe" "4 0 NULL" "$(sql "SELECT CONCAT(failed_attempts, ' ', lock_count, ' ', IFNULL(locked_until, 'NULL')) FROM nfx_admin_two_factor")"
 reset
 
 echo "== $N Prüfungen, $FAIL Fehler =="
